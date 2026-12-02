@@ -23,7 +23,7 @@ export default async function VetrinaPage({
 
   const { data: trainer } = await admin
     .from("profiles")
-    .select("full_name, vetrina_bio, vetrina_photo_url")
+    .select("full_name, vetrina_bio, vetrina_photo_url, vetrina_testimonials")
     .eq("id", params.trainerId)
     .eq("role", "trainer")
     .maybeSingle();
@@ -133,6 +133,14 @@ export default async function VetrinaPage({
     });
   }
 
+  const testimonials: { name: string; text: string }[] = Array.isArray(
+    (trainer as { vetrina_testimonials?: unknown }).vetrina_testimonials
+  )
+    ? ((trainer as { vetrina_testimonials: { name: string; text: string }[] }).vetrina_testimonials).filter(
+        (t) => t && typeof t.text === "string" && t.text.trim().length > 0
+      )
+    : [];
+
   const firstName = trainer.full_name.split(" ")[0];
   const photoSrc = trainer.vetrina_photo_url || heroImageDataUri;
   const rawBio = (trainer.vetrina_bio || "").trim();
@@ -186,6 +194,20 @@ export default async function VetrinaPage({
                 </div>
               </Link>
             ))}
+          </div>
+        )}
+
+        {testimonials.length > 0 && (
+          <div className="mt-6 rounded-xl bg-gray-100 p-4">
+            <p className="text-sm font-medium text-gray-900 mb-3">Cosa dicono i miei clienti</p>
+            <div className="space-y-3">
+              {testimonials.map((t, i) => (
+                <div key={i}>
+                  <p className="text-sm text-gray-600 leading-relaxed">“{t.text}”</p>
+                  {t.name && <p className="text-xs text-gray-400 mt-1">— {t.name}</p>}
+                </div>
+              ))}
+            </div>
           </div>
         )}
 
