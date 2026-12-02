@@ -39,7 +39,7 @@ export async function GET(request: Request) {
     .maybeSingle();
 
   if (invite?.token) {
-    return NextResponse.json({ url: `${origin}/iscriviti/invito/${invite.token}`, pending: true });
+    return NextResponse.json({ url: `${origin}/i/${String(invite.token).slice(0, 12)}`, pending: true });
   }
 
   return NextResponse.json({ url: `${origin}/login`, pending: false });
