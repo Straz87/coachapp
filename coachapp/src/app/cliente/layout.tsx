@@ -13,7 +13,7 @@ const NAV_ITEMS = [
 // automatico quando un pagamento fallisce (scaduto) o l'abbonamento viene
 // cancellato (sospeso). Un cliente appena iscritto da invito resta "sospeso"
 // finche' non paga con carta (webhook) o il trainer da' l'OK al pagamento a mano.
-const BLOCKED_STATUSES = ["scaduto", "sospeso"];
+const BLOCKED_STATUSES = ["scaduto", "sospeso", "in_attesa_pagamento", "in_attesa_di_pagamento"];
 
 export default async function ClienteLayout({ children }: { children: React.ReactNode }) {
   const { supabase, profile } = await requireClientRole();
@@ -48,7 +48,10 @@ export default async function ClienteLayout({ children }: { children: React.Reac
   const blocked = oneShotExpired || stripeOverdue || (client?.status && BLOCKED_STATUSES.includes(client.status));
 
   if (blocked) {
-    const neverPaid = client!.status === "sospeso" && !client!.stripe_subscription_id && !client!.last_payment_at;
+    const neverPaid =
+      ["sospeso", "in_attesa_pagamento", "in_attesa_di_pagamento"].includes(client!.status as string) &&
+      !client!.stripe_subscription_id &&
+      !client!.last_payment_at;
     const manual = String(client!.billing_note || "").startsWith("Pagamento a mano");
 
     const isOneShot = /Pagamento unico \d+ mesi/.test(String(client!.billing_note || ""));
