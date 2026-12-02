@@ -24,7 +24,12 @@ export default async function TrainerVetrinaPage() {
     <h1 className="text-2xl font-bold">Vetrina</h1>
     <p className="text-gray-500 text-sm">Gestisci il link pubblico di iscrizione e la presentazione mostrata nella tua pagina vetrina.</p></div>
       <PublicLinkManager trainerId={profile.id} groups={groupsData || []} initialLink={linkData} />
-      <VetrinaProfileManager trainerId={profile.id} initialBio={profile.vetrina_bio} initialPhotoUrl={profile.vetrina_photo_url} />
+      <VetrinaProfileManager
+        trainerId={profile.id}
+        initialBio={profile.vetrina_bio}
+        initialPhotoUrl={profile.vetrina_photo_url}
+        initialTestimonials={profile.vetrina_testimonials}
+      />
     </div>
     );
 }
