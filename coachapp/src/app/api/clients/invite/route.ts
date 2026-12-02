@@ -119,5 +119,5 @@ export async function POST(request: Request) {
   }
 
   const origin = new URL(request.url).origin;
-  return NextResponse.json({ url: `${origin}/iscriviti/invito/${token}`, clientId });
+  return NextResponse.json({ url: `${origin}/i/${token.slice(0, 12)}`, clientId });
 }
