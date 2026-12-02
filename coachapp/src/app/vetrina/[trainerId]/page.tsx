@@ -5,14 +5,14 @@ import Link from "next/link";
 // Pagina pubblica "vetrina": il trainer la mette nella bio Instagram al
 // posto del link fisso di iscrizione, cosi chi la trova puo scegliere il
 // percorso giusto per lui (coaching individuale, un gruppo o un programma
-// a durata fissa) prima di iscriversi, invece di essere forzato su una
-// sola opzione. Compaiono qui SOLO le offerte per cui il trainer ha
-// acceso "mostra in vetrina": il flag "pubblico/attivo" da solo serve
-// solo a far funzionare il link diretto (es. un gruppo creato apposta
-// per un singolo cliente con un prezzo su misura, che non deve comparire
-// come offerta generale). Letta con il client admin perche va vista da
-// chiunque, anche senza sessione Supabase.
+// a durata fissa) prima di iscriversi. Compaiono qui SOLO le offerte per
+// cui il trainer ha acceso "mostra in vetrina". Letta con il client admin
+// perche va vista da chiunque, anche senza sessione Supabase.
 export const dynamic = "force-dynamic";
+
+function euro(n: number) {
+  return Number.isInteger(n) ? String(n) : n.toFixed(2).replace(".", ",");
+}
 
 export default async function VetrinaPage({
   params,
@@ -41,21 +41,21 @@ export default async function VetrinaPage({
   const [{ data: link }, { data: groups }, { data: programs }] = await Promise.all([
     admin
       .from("public_signup_links")
-      .select("title, description")
+      .select("title, description, price")
       .eq("trainer_id", params.trainerId)
       .eq("active", true)
       .eq("show_in_vetrina", true)
       .maybeSingle(),
     admin
       .from("workout_groups")
-      .select("id, name, description")
+      .select("id, name, description, price, one_shot_total, one_shot_months")
       .eq("trainer_id", params.trainerId)
       .eq("public", true)
       .eq("show_in_vetrina", true)
       .order("created_at", { ascending: false }),
     admin
       .from("programs")
-      .select("id, name, description, length_days")
+      .select("id, name, description, length_days, price, one_shot_total, one_shot_months")
       .eq("trainer_id", params.trainerId)
       .eq("public", true)
       .eq("show_in_vetrina", true)
@@ -64,10 +64,26 @@ export default async function VetrinaPage({
 
   type Card = {
     key: string;
+    tag: string;
+    tagClass: string;
     title: string;
     description: string | null;
-    extra?: string;
+    price: string | null;
+    alt: string | null;
+    cta: string;
     href: string;
+  };
+
+  const priceLabel = (p: unknown) => {
+    const n = Number(p);
+    if (p === null || p === undefined || Number.isNaN(n)) return null;
+    return n <= 0 ? "Gratis" : euro(n) + " €/mese";
+  };
+  const altLabel = (total: unknown, months: unknown) => {
+    const t = Number(total);
+    const m = Number(months);
+    if (!t || !m) return null;
+    return "oppure " + euro(t) + " € per " + m + (m === 1 ? " mese" : " mesi");
   };
 
   const cards: Card[] = [];
@@ -75,8 +91,13 @@ export default async function VetrinaPage({
   if (link) {
     cards.push({
       key: "individuale",
+      tag: "1 a 1",
+      tagClass: "bg-blue-50 text-blue-700",
       title: link.title || "Coaching individuale",
       description: link.description,
+      price: priceLabel(link.price),
+      alt: null,
+      cta: "Iscriviti",
       href: "/iscriviti/" + params.trainerId,
     });
   }
@@ -84,8 +105,13 @@ export default async function VetrinaPage({
   for (const group of groups || []) {
     cards.push({
       key: "gruppo-" + group.id,
+      tag: "Gruppo",
+      tagClass: "bg-green-50 text-green-700",
       title: group.name,
       description: group.description,
+      price: priceLabel(group.price),
+      alt: altLabel(group.one_shot_total, group.one_shot_months),
+      cta: "Iscriviti",
       href: "/iscriviti/" + params.trainerId + "/" + group.id,
     });
   }
@@ -93,18 +119,25 @@ export default async function VetrinaPage({
   for (const program of programs || []) {
     cards.push({
       key: "programma-" + program.id,
+      tag: "Programma " + program.length_days + " giorni",
+      tagClass: "bg-amber-50 text-amber-700",
       title: program.name,
       description: program.description,
-      extra: "Programma di " + program.length_days + " giorni",
+      price: priceLabel(program.price),
+      alt: altLabel(program.one_shot_total, program.one_shot_months),
+      cta: "Scopri",
       href: "/iscriviti-programma/" + params.trainerId + "/" + program.id,
     });
   }
 
   const firstName = trainer.full_name.split(" ")[0];
-    const photoSrc = trainer.vetrina_photo_url || heroImageDataUri;
-    const bioText =
-          trainer.vetrina_bio ||
-          "Ciao, sono " + firstName + ". Ti alleno con lo stesso impegno che ci metto ogni giorno in palestra: programmi su misura, niente scuse, risultati concreti. Scegli qui sotto il percorso più adatto a te.";
+  const photoSrc = trainer.vetrina_photo_url || heroImageDataUri;
+  const rawBio = (trainer.vetrina_bio || "").trim();
+  const isQuote = /^[“"”«]/.test(rawBio) && rawBio.length < 160;
+  const quoteText = rawBio.replace(/^[“"”«‘’'\s]+|[“"”»‘’'\s]+$/g, "");
+  const bioText =
+    rawBio ||
+    "Ciao, sono " + firstName + ". Ti alleno con lo stesso impegno che ci metto ogni giorno in palestra: programmi su misura, niente scuse, risultati concreti. Scegli qui sotto il percorso più adatto a te.";
 
   return (
     <div className="min-h-screen bg-gray-50">
@@ -122,8 +155,8 @@ export default async function VetrinaPage({
       </div>
 
       <div className="max-w-lg mx-auto p-6">
-        <p className="text-gray-600 text-sm text-center mb-6">
-          {bioText}
+        <p className={"text-gray-600 text-sm text-center mb-6" + (isQuote ? " italic" : "")}>
+          {isQuote ? "“" + quoteText + "”" : bioText}
         </p>
 
         {cards.length === 0 ? (
@@ -134,9 +167,20 @@ export default async function VetrinaPage({
           <div className="space-y-4">
             {cards.map((c) => (
               <Link key={c.key} href={c.href} className="card block hover:shadow-md transition-shadow">
-                <h2 className="font-semibold">{c.title}</h2>
-                {c.description && <p className="text-gray-500 text-sm mt-1">{c.description}</p>}
-                {c.extra && <p className="text-gray-400 text-xs mt-1">{c.extra}</p>}
+                <div className="flex items-center justify-between gap-3">
+                  <span className={"text-xs font-medium px-2 py-0.5 rounded-md " + c.tagClass}>{c.tag}</span>
+                  {c.price && <span className="text-sm font-semibold text-gray-900">{c.price}</span>}
+                </div>
+                <h2 className="font-semibold mt-3">{c.title}</h2>
+                {c.description && (
+                  <p className="text-gray-500 text-sm mt-1 line-clamp-2">{c.description}</p>
+                )}
+                <div className="flex items-center justify-between gap-3 mt-4">
+                  <span className="text-xs text-gray-400">{c.alt || ""}</span>
+                  <span className="text-sm font-medium bg-gray-900 text-white px-4 py-2 rounded-lg shrink-0">
+                    {c.cta}
+                  </span>
+                </div>
               </Link>
             ))}
           </div>
