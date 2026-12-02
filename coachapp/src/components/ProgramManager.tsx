@@ -2,6 +2,7 @@
 import { useEffect, useState } from "react";
 import Link from "next/link";
 import { createClient } from "@/lib/supabase/client";
+import OneShotOfferFields from "@/components/OneShotOfferFields";
 
 type ClientOption = { id: string; name: string };
 type Program = {
@@ -355,6 +356,8 @@ function ProgramSignupSettings({
         </button>
         {saved && <span className="text-green-600 text-sm">Salvato ✓</span>}
       </div>
+
+      <OneShotOfferFields kind="programma" id={program.id} />
 
       {program.public && (
         <div className="flex items-center gap-2 bg-gray-50 rounded-lg px-3 py-2">

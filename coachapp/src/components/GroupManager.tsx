@@ -2,6 +2,7 @@
 
 import { useEffect, useState } from "react";
 import { createClient } from "@/lib/supabase/client";
+import OneShotOfferFields from "@/components/OneShotOfferFields";
 
 type ClientOption = { id: string; name: string };
 type Group = {
@@ -312,6 +313,8 @@ function GroupSignupSettings({
         </button>
         {saved && <span className="text-green-600 text-sm">Salvato ✓</span>}
       </div>
+
+      <OneShotOfferFields kind="gruppo" id={group.id} />
 
       {group.public && (
         <div className="flex items-center gap-2 bg-gray-50 rounded-lg px-3 py-2">
