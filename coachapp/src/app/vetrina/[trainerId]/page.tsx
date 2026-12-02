@@ -187,7 +187,7 @@ export default async function VetrinaPage({
         )}
 
         <a
-          href="https://ig.me/m/strazz87"
+          href="https://ig.me/m/hybridmethod"
           target="_blank"
           rel="noopener noreferrer"
           className="block text-center border border-gray-300 rounded-xl py-3 mt-6 text-sm text-gray-700 hover:bg-white transition"
