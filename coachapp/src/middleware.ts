@@ -6,7 +6,8 @@ import { NextResponse, type NextRequest } from "next/server";
 // gestiscono la propria autenticazione internamente (sessione cookie per
 // le chiamate dal browser, CRON_SECRET per i job schedulati come
 // /api/cron/*, che non hanno alcuna sessione utente).
-const PUBLIC_PATHS = ["/login", "/invito", "/auth", "/api", "/iscriviti", "/s", "/vetrina"];
+// /v/ e /i/ sono i link corti (vetrina e invito) per i social.
+const PUBLIC_PATHS = ["/login", "/invito", "/auth", "/api", "/iscriviti", "/s", "/vetrina", "/v/", "/i/"];
 
 export async function middleware(request: NextRequest) {
   let response = NextResponse.next({ request });
