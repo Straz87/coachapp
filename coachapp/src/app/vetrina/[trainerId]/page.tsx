@@ -41,7 +41,7 @@ export default async function VetrinaPage({
   const [{ data: link }, { data: groups }, { data: programs }] = await Promise.all([
     admin
       .from("public_signup_links")
-      .select("title, description, price")
+      .select("*")
       .eq("trainer_id", params.trainerId)
       .eq("active", true)
       .eq("show_in_vetrina", true)
@@ -96,7 +96,10 @@ export default async function VetrinaPage({
       title: link.title || "Coaching individuale",
       description: link.description,
       price: priceLabel(link.price),
-      alt: null,
+      alt: altLabel(
+        (link as Record<string, unknown>).one_shot_total,
+        (link as Record<string, unknown>).one_shot_months
+      ),
       cta: "Iscriviti",
       href: "/iscriviti/" + params.trainerId,
     });
@@ -150,7 +153,7 @@ export default async function VetrinaPage({
         <div className="absolute inset-0 bg-gradient-to-t from-black/85 via-black/25 to-transparent" />
         <div className="absolute bottom-0 left-0 right-0 p-6">
           <h1 className="text-2xl font-bold text-white">{trainer.full_name}</h1>
-          <p className="text-white/90 text-sm mt-1">Personal Coach</p>
+          <p className="text-white/90 text-sm mt-1">Personal Coach · Weightlifting e Hyrox</p>
         </div>
       </div>
 
