@@ -185,6 +185,15 @@ export default async function VetrinaPage({
             ))}
           </div>
         )}
+
+        <a
+          href="https://ig.me/m/strazz87"
+          target="_blank"
+          rel="noopener noreferrer"
+          className="block text-center border border-gray-300 rounded-xl py-3 mt-6 text-sm text-gray-700 hover:bg-white transition"
+        >
+          Hai dubbi? Scrivimi su Instagram
+        </a>
       </div>
     </div>
   );
