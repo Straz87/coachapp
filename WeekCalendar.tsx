@@ -1,0 +1,1058 @@
+"use client";
+
+import { useEffect, useState, useCallback } from "react";
+import Link from "next/link";
+import { createClient } from "@/lib/supabase/client";
+import { addDays, getWeekDays, startOfWeek, toISODate } from "@/lib/dates";
+import WorkoutEditorPanel, { WorkoutDraft } from "@/components/WorkoutEditorPanel";
+import ShareInviteButton from "@/components/ShareInviteButton";
+import ClientChatButton from "@/components/ClientChatButton";
+import ClientSettingsButton from "@/components/ClientSettingsButton";
+import { Block, ClientScores, getBlockScores, readBlockNote, readClientScoreEntry, displayScoreValue, htmlToLines } from "@/lib/workoutTypes";
+import {
+  IconLibrary,
+  IconEdit,
+  IconGrid,
+  IconList,
+  IconChat,
+  IconShare,
+  IconSettings,
+  IconCopy,
+  IconTrash,
+} from "@/components/icons";
+
+type Assignment = {
+  id: string;
+  date: string;
+  title: string;
+  blocks: Block[];
+  completed: boolean;
+  activity_type: string | null;
+  client_scores: ClientScores;
+  fatigue?: number | null;
+  completed_at?: string | null;
+};
+
+type DayInfo = { date: Date; iso: string; label: string; dayNumber: number; month: number };
+
+type TemplateDay = {
+  offset: number;
+  title: string;
+  blocks: Block[];
+  activityType: string | null;
+};
+
+type WeekTemplate = {
+  id: string;
+  name: string;
+  days: TemplateDay[];
+};
+
+function initials(name: string) {
+  const parts = name.trim().split(/\s+/).filter(Boolean);
+  if (parts.length === 0) return "?";
+  if (parts.length === 1) return parts[0].slice(0, 2).toUpperCase();
+  return (parts[0][0] + parts[parts.length - 1][0]).toUpperCase();
+}
+
+// Soglia di inattività: stessa usata in trainer/page.tsx per "needs_attention",
+// così il colore di avviso qui coincide con quello della lista clienti.
+const INACTIVITY_DAYS = 5;
+
+type Andamento = {
+  streak: number;
+  completed: number;
+  assigned: number;
+  daysInactive: number | null;
+};
+
+function lastActivityLabel(daysInactive: number | null) {
+  if (daysInactive === null) return "Nessuna";
+  if (daysInactive === 0) return "Oggi";
+  if (daysInactive === 1) return "Ieri";
+  return `${daysInactive}g fa`;
+}
+
+// Stato "a semaforo" dell'andamento, usato sia per il colore dell'anello di
+// aderenza sia per il testo dell'ultima attività nella card cliente.
+type AndamentoTier = "good" | "warning" | "bad" | "neutral";
+
+function andamentoTier(daysInactive: number | null): AndamentoTier {
+  if (daysInactive === null) return "neutral";
+  if (daysInactive >= INACTIVITY_DAYS) return "bad";
+  if (daysInactive >= 3) return "warning";
+  return "good";
+}
+
+const TIER_COLOR: Record<AndamentoTier, string> = {
+  good: "#27500A",
+  warning: "#854F0B",
+  bad: "#791F1F",
+  neutral: "#3B4D22",
+};
+
+export default function WeekCalendar({
+  clientId,
+  trainerId,
+  clientName = "Cliente",
+  trainerName = "Coach",
+  initialDate,
+  openEditor = false,
+}: {
+  clientId: string;
+  trainerId: string;
+  clientName?: string;
+  trainerName?: string;
+  initialDate?: string | null;
+  // Se true, con initialDate l'editor si apre subito su quel giorno. Altrimenti
+  // initialDate sceglie solo la settimana da mostrare.
+  openEditor?: boolean;
+}) {
+  const supabase = createClient();
+  const [weekStart, setWeekStart] = useState(() =>
+    startOfWeek(initialDate ? new Date(`${initialDate}T00:00:00`) : new Date())
+  );
+  const [assignments, setAssignments] = useState<Record<string, Assignment>>({});
+  const [loading, setLoading] = useState(true);
+  const [editingDate, setEditingDate] = useState<string | null>(openEditor && initialDate ? initialDate : null);
+  const [saving, setSaving] = useState(false);
+  const [templates, setTemplates] = useState<WeekTemplate[]>([]);
+  const [openMenu, setOpenMenu] = useState<"template" | "copy" | null>(null);
+  const [banner, setBanner] = useState<string | null>(null);
+  const [weekClipboard, setWeekClipboard] = useState<{
+    label: string;
+    sourceStart: string;
+    items: ({ title: string; blocks: Block[]; activity_type: string | null } | null)[];
+  } | null>(null);
+  const [libraryTab, setLibraryTab] = useState<"programmi" | "templates">("programmi");
+  const [dayMenuOpen, setDayMenuOpen] = useState<string | null>(null);
+  const [resultsDate, setResultsDate] = useState<string | null>(null);
+  const [clipboard, setClipboard] = useState<{
+    title: string;
+    blocks: Block[];
+    activityType: string | null;
+  } | null>(null);
+  const [showTemplatePrompt, setShowTemplatePrompt] = useState(false);
+  const [templateNameDraft, setTemplateNameDraft] = useState("");
+  const [andamento, setAndamento] = useState<Andamento | null>(null);
+
+  const days = getWeekDays(weekStart);
+  const todayIso = toISODate(new Date());
+
+  const loadWeek = useCallback(async () => {
+    setLoading(true);
+    const from = days[0].iso;
+    const to = days[6].iso;
+
+    const { data } = await supabase
+      .from("workout_assignments")
+      .select("*")
+      .eq("client_id", clientId)
+      .gte("date", from)
+      .lte("date", to);
+
+    const map: Record<string, Assignment> = {};
+    (data || []).forEach((a: Assignment) => {
+      map[a.date] = a;
+    });
+    setAssignments(map);
+    setLoading(false);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [clientId, weekStart]);
+
+  const loadTemplates = useCallback(async () => {
+    const { data } = await supabase
+      .from("week_templates")
+      .select("id, name, days")
+      .eq("trainer_id", trainerId)
+      .order("created_at", { ascending: false });
+    setTemplates((data || []) as WeekTemplate[]);
+  }, [trainerId]);
+
+  useEffect(() => {
+    loadWeek();
+  }, [loadWeek]);
+
+  useEffect(() => {
+    loadTemplates();
+  }, [loadTemplates]);
+
+  // Carica l'andamento del cliente (streak, aderenza, ultima attività) sugli
+  // ultimi 30 giorni, indipendentemente dalla settimana visualizzata nel
+  // calendario: serve solo per il riepilogo nella card cliente.
+  useEffect(() => {
+    async function loadAndamento() {
+      const today = toISODate(new Date());
+      const from = toISODate(addDays(new Date(), -29));
+
+      const { data } = await supabase
+        .from("workout_assignments")
+        .select("date, completed, completed_at")
+        .eq("client_id", clientId)
+        .gte("date", from)
+        .lte("date", today)
+        .order("date", { ascending: false });
+
+      const rows = (data || []) as { date: string; completed: boolean; completed_at: string | null }[];
+
+      const cutoff14 = toISODate(addDays(new Date(), -13));
+      const last14 = rows.filter((r) => r.date >= cutoff14);
+      const assigned = last14.length;
+      const completed = last14.filter((r) => r.completed).length;
+
+      let streak = 0;
+      for (const r of rows) {
+        if (r.completed) streak++;
+        else break;
+      }
+
+      const completedDates = rows
+        .filter((r) => r.completed_at)
+        .map((r) => r.completed_at as string)
+        .sort();
+      const lastActivity = completedDates.length > 0 ? completedDates[completedDates.length - 1] : null;
+      const daysInactive = lastActivity
+        ? Math.floor((Date.now() - new Date(lastActivity).getTime()) / 86400000)
+        : null;
+
+      setAndamento({ streak, completed, assigned, daysInactive });
+    }
+    loadAndamento();
+  }, [clientId, supabase]);
+
+  function flashBanner(text: string) {
+    setBanner(text);
+    setTimeout(() => setBanner(null), 4000);
+  }
+
+  async function handleSave(draft: WorkoutDraft) {
+    if (!editingDate) return;
+    setSaving(true);
+
+    const existing = assignments[editingDate];
+
+    if (existing) {
+      await supabase
+        .from("workout_assignments")
+        .update({ title: draft.title, blocks: draft.blocks, activity_type: draft.activityType ?? null })
+        .eq("id", existing.id);
+    } else {
+      await supabase.from("workout_assignments").insert({
+        client_id: clientId,
+        trainer_id: trainerId,
+        date: editingDate,
+        title: draft.title,
+        blocks: draft.blocks,
+        activity_type: draft.activityType ?? null,
+      });
+    }
+
+    setSaving(false);
+    setEditingDate(null);
+    loadWeek();
+  }
+
+  async function handleDelete() {
+    if (!editingDate) return;
+    const existing = assignments[editingDate];
+    if (existing) {
+      await supabase.from("workout_assignments").delete().eq("id", existing.id);
+    }
+    setEditingDate(null);
+    loadWeek();
+  }
+
+  // Copia la sessione di un giorno in una "clipboard" in memoria: da qui puoi incollarla
+  // su un giorno vuoto qualsiasi, anche di un'altra settimana, aprendo semplicemente il "+".
+  function copySessionToClipboard(a: Assignment) {
+    setClipboard({ title: a.title, blocks: a.blocks, activityType: a.activity_type });
+    setDayMenuOpen(null);
+    flashBanner("Sessione copiata. Apri un giorno vuoto e premi + per incollarla.");
+  }
+
+  // Elimina direttamente la scheda di un giorno senza dover aprire l'editor.
+  async function deleteDay(day: DayInfo) {
+    const a = assignments[day.iso];
+    if (!a) return;
+    const ok = window.confirm(`Eliminare la scheda del ${day.dayNumber}/${day.month}?`);
+    if (!ok) return;
+    await supabase.from("workout_assignments").delete().eq("id", a.id);
+    setDayMenuOpen(null);
+    loadWeek();
+  }
+
+  // Copia tutti i giorni non vuoti di una settimana passata sulla settimana visualizzata
+  // (stesso giorno della settimana). I giorni già pieni nella settimana visualizzata
+  // vengono sovrascritti, dopo conferma.
+  async function copyWeekFrom(offsetWeeks: number) {
+    setOpenMenu(null);
+    const sourceWeekStart = addDays(weekStart, -7 * offsetWeeks);
+    const sourceDays = getWeekDays(sourceWeekStart);
+
+    const { data: sourceRows } = await supabase
+      .from("workout_assignments")
+      .select("*")
+      .eq("client_id", clientId)
+      .gte("date", sourceDays[0].iso)
+      .lte("date", sourceDays[6].iso);
+
+    const bySourceDate: Record<string, Assignment> = {};
+    (sourceRows || []).forEach((r: Assignment) => {
+      bySourceDate[r.date] = r;
+    });
+
+    const pairs = sourceDays
+      .map((sd, i) => {
+        const source = bySourceDate[sd.iso];
+        if (!source) return null;
+        return { source, targetIso: days[i].iso, willOverwrite: !!assignments[days[i].iso] };
+      })
+      .filter(Boolean) as { source: Assignment; targetIso: string; willOverwrite: boolean }[];
+
+    if (pairs.length === 0) {
+      alert("Quella settimana non ha allenamenti da copiare.");
+      return;
+    }
+
+    const overwriteCount = pairs.filter((p) => p.willOverwrite).length;
+    const ok = window.confirm(
+      `Copiare ${pairs.length} giorni sulla settimana visualizzata?` +
+        (overwriteCount > 0
+          ? ` ${overwriteCount} giorni già pieni in questa settimana verranno sovrascritti.`
+          : "")
+    );
+    if (!ok) return;
+
+    for (const p of pairs) {
+      const existingTarget = assignments[p.targetIso];
+      if (existingTarget) {
+        await supabase
+          .from("workout_assignments")
+          .update({
+            title: p.source.title,
+            blocks: p.source.blocks,
+            activity_type: p.source.activity_type,
+          })
+          .eq("id", existingTarget.id);
+      } else {
+        await supabase.from("workout_assignments").insert({
+          client_id: clientId,
+          trainer_id: trainerId,
+          date: p.targetIso,
+          title: p.source.title,
+          blocks: p.source.blocks,
+          activity_type: p.source.activity_type,
+        });
+      }
+    }
+    flashBanner(`Copiati ${pairs.length} giorni sulla settimana visualizzata.`);
+    loadWeek();
+  }
+
+  // Copia la settimana visualizzata in memoria (non incolla niente): poi puoi
+  // spostarti su qualsiasi altra settimana e incollarla con "Incolla qui", anche
+  // più volte di fila (utile per ripetere la stessa settimana su più settimane).
+  function copyWeekToClipboard() {
+    const items = days.map((d) => {
+      const a = assignments[d.iso];
+      return a ? { title: a.title, blocks: a.blocks, activity_type: a.activity_type } : null;
+    });
+    const count = items.filter(Boolean).length;
+    if (count === 0) {
+      alert("Questa settimana non ha allenamenti da copiare.");
+      return;
+    }
+    setWeekClipboard({
+      label: `${days[0].dayNumber}/${days[0].month} – ${days[6].dayNumber}/${days[6].month}`,
+      sourceStart: days[0].iso,
+      items,
+    });
+    setOpenMenu(null);
+    flashBanner(`Settimana copiata (${count} giorni). Spostati dove vuoi e premi "Incolla qui".`);
+  }
+
+  // Incolla la settimana copiata su quella visualizzata (stesso giorno della
+  // settimana). I giorni già pieni vengono sostituiti: l'anteprima nel menu
+  // li segna prima con un "!". Le sessioni incollate partono come non completate.
+  async function pasteWeekFromClipboard() {
+    if (!weekClipboard) return;
+    setOpenMenu(null);
+    let n = 0;
+    for (let i = 0; i < 7; i++) {
+      const src = weekClipboard.items[i];
+      if (!src) continue;
+      const targetIso = days[i].iso;
+      const existing = assignments[targetIso];
+      if (existing) {
+        await supabase
+          .from("workout_assignments")
+          .update({ ...src, completed: false, completed_at: null })
+          .eq("id", existing.id);
+      } else {
+        await supabase
+          .from("workout_assignments")
+          .insert({ client_id: clientId, trainer_id: trainerId, date: targetIso, ...src });
+      }
+      n++;
+    }
+    flashBanner(`Incollati ${n} giorni sulla settimana ${days[0].dayNumber}/${days[0].month} – ${days[6].dayNumber}/${days[6].month}.`);
+    loadWeek();
+  }
+
+  // Salva la settimana visualizzata come modello riutilizzabile.
+  // Apre il modale per il nome del modello, dopo aver controllato che ci
+  // sia almeno un giorno compilato da salvare.
+  function openSaveAsTemplate() {
+    const hasContent = days.some((d) => !!assignments[d.iso]);
+    if (!hasContent) {
+      alert("Questa settimana non ha allenamenti da salvare come modello.");
+      return;
+    }
+    setTemplateNameDraft("");
+    setShowTemplatePrompt(true);
+  }
+
+  // Salva la settimana visualizzata come modello riutilizzabile.
+  async function saveWeekAsTemplate(name: string) {
+    if (!name || !name.trim()) return;
+
+    const entries: TemplateDay[] = days
+      .map((d, i) => {
+        const a = assignments[d.iso];
+        if (!a) return null;
+        return { offset: i, title: a.title, blocks: a.blocks, activityType: a.activity_type };
+      })
+      .filter((e): e is TemplateDay => e !== null);
+
+    if (entries.length === 0) {
+      alert("Questa settimana non ha allenamenti da salvare come modello.");
+      return;
+    }
+
+    await supabase.from("week_templates").insert({
+      trainer_id: trainerId,
+      name: name.trim(),
+      days: entries,
+    });
+    setOpenMenu(null);
+    flashBanner(`Modello "${name.trim()}" salvato.`);
+    loadTemplates();
+  }
+
+  // Applica un modello salvato alla settimana visualizzata (stesso offset di giorno).
+  async function applyTemplate(tpl: WeekTemplate) {
+    const ok = window.confirm(
+      `Applicare il modello "${tpl.name}" a questa settimana? I giorni già pieni verranno sovrascritti.`
+    );
+    if (!ok) return;
+
+    for (const entry of tpl.days) {
+      const targetIso = days[entry.offset]?.iso;
+      if (!targetIso) continue;
+      const existingTarget = assignments[targetIso];
+      if (existingTarget) {
+        await supabase
+          .from("workout_assignments")
+          .update({ title: entry.title, blocks: entry.blocks, activity_type: entry.activityType })
+          .eq("id", existingTarget.id);
+      } else {
+        await supabase.from("workout_assignments").insert({
+          client_id: clientId,
+          trainer_id: trainerId,
+          date: targetIso,
+          title: entry.title,
+          blocks: entry.blocks,
+          activity_type: entry.activityType,
+        });
+      }
+    }
+    setOpenMenu(null);
+    flashBanner(`Modello "${tpl.name}" applicato a questa settimana.`);
+    loadWeek();
+  }
+
+  function goToday() {
+    setWeekStart(startOfWeek(new Date()));
+  }
+
+  function openNewSession() {
+    const target = days.find((d) => d.iso === todayIso)?.iso || days[0].iso;
+    setEditingDate(target);
+  }
+
+  return (
+    <div>
+      <div className="grid grid-cols-1 lg:grid-cols-[1fr_1.25fr_1fr] gap-3 mb-3">
+        <div className="bg-[#F1F0EA] rounded-2xl p-5 flex flex-col items-center text-center">
+          <div className="w-10 h-10 rounded-xl bg-white flex items-center justify-center mb-2 text-gray-700">
+            <IconLibrary className="w-5 h-5" />
+          </div>
+          <p className="text-lg font-semibold mb-3">Library</p>
+          <div className="flex gap-2 w-full">
+            <button
+              onClick={() => setLibraryTab("programmi")}
+              className={`flex-1 rounded-full px-3 py-2 text-xs font-medium ${
+                libraryTab === "programmi" ? "bg-brand text-brand-dark" : "bg-white text-gray-600"
+              }`}
+            >
+              Programmi
+            </button>
+            <button
+              onClick={() => setLibraryTab("templates")}
+              className={`flex-1 rounded-full px-3 py-2 text-xs font-medium ${
+                libraryTab === "templates" ? "bg-brand text-brand-dark" : "bg-white text-gray-600"
+              }`}
+            >
+              Templates
+            </button>
+          </div>
+          <div className="flex items-center gap-2 w-full mt-3">
+            <button
+              onClick={goToday}
+              className="bg-white rounded-full px-3 py-2 text-xs text-gray-700 hover:bg-gray-50"
+            >
+              Oggi
+            </button>
+            <button
+              className="text-gray-500 hover:text-gray-800 text-sm"
+              onClick={() => setWeekStart(addDays(weekStart, -7))}
+            >
+              ←
+            </button>
+            <span className="flex-1 text-center text-xs font-medium text-gray-600">
+              {days[0].dayNumber}/{days[0].month} – {days[6].dayNumber}/{days[6].month}
+            </span>
+            <button
+              className="text-gray-500 hover:text-gray-800 text-sm"
+              onClick={() => setWeekStart(addDays(weekStart, 7))}
+            >
+              →
+            </button>
+            <IconGrid className="w-4 h-4 text-gray-300" />
+            <IconList className="w-4 h-4 text-gray-700" />
+          </div>
+        </div>
+
+        <div className="bg-[#C7E86B] rounded-2xl p-5 text-[#1D2A0F] flex flex-col justify-between">
+          <div className="flex items-center gap-2.5 mb-4">
+            <div className="w-9 h-9 rounded-full bg-[#1D2A0F] text-[#C7E86B] flex items-center justify-center text-xs font-semibold shrink-0">
+              {initials(clientName)}
+            </div>
+            <div>
+              <p className="text-[15px] font-semibold leading-tight">{clientName}</p>
+              <p className="text-[11px] text-[#3B4D22]">Scheda individuale</p>
+            </div>
+          </div>
+
+          {andamento &&
+            (() => {
+              const tier = andamentoTier(andamento.daysInactive);
+              const color = TIER_COLOR[tier];
+              const pct =
+                andamento.assigned > 0 ? Math.round((andamento.completed / andamento.assigned) * 100) : 0;
+              const circumference = 138.2;
+              const dashoffset = circumference * (1 - pct / 100);
+              return (
+                <div className="flex items-center gap-3.5 bg-white/35 rounded-xl px-3.5 py-3 mb-3">
+                  <div className="relative w-[52px] h-[52px] shrink-0">
+                    <svg width="52" height="52" viewBox="0 0 52 52">
+                      <circle cx="26" cy="26" r="22" fill="none" stroke="rgba(29,42,15,0.15)" strokeWidth="5" />
+                      <circle
+                        cx="26"
+                        cy="26"
+                        r="22"
+                        fill="none"
+                        stroke={color}
+                        strokeWidth="5"
+                        strokeLinecap="round"
+                        strokeDasharray={circumference}
+                        strokeDashoffset={dashoffset}
+                        transform="rotate(-90 26 26)"
+                      />
+                    </svg>
+                    <span className="absolute inset-0 flex items-center justify-center text-xs font-semibold">
+                      {pct}%
+                    </span>
+                  </div>
+                  <div className="flex-1 grid grid-cols-2 gap-2.5">
+                    <div>
+                      <p className="text-[15px] font-semibold">
+                        {andamento.streak > 0 ? `🔥 ${andamento.streak}` : "0"}
+                      </p>
+                      <p className="text-[10px] text-[#3B4D22] uppercase tracking-wide mt-0.5">Streak</p>
+                    </div>
+                    <div>
+                      <p className="text-[15px] font-semibold" style={{ color }}>
+                        {lastActivityLabel(andamento.daysInactive)}
+                      </p>
+                      <p className="text-[10px] text-[#3B4D22] uppercase tracking-wide mt-0.5">
+                        Ultima attività
+                      </p>
+                    </div>
+                  </div>
+                </div>
+              );
+            })()}
+
+          <div className="flex items-center justify-between mt-auto">
+            <Link href={`/trainer/clienti/${clientId}`} className="text-xs text-[#1D2A0F]/60 hover:text-[#1D2A0F] underline">
+              ← Torna al cliente
+            </Link>
+            <div className="flex items-center gap-2">
+              <ClientChatButton
+                clientId={clientId}
+                className="w-8 h-8 rounded-full bg-[#1D2A0F]/10 flex items-center justify-center text-[#1D2A0F] hover:bg-[#1D2A0F]/20"
+              >
+                <IconChat className="w-4 h-4" />
+              </ClientChatButton>
+              <ShareInviteButton
+                clientId={clientId}
+                clientName={clientName}
+                className="w-8 h-8 rounded-full bg-[#1D2A0F]/10 flex items-center justify-center text-[#1D2A0F] hover:bg-[#1D2A0F]/20"
+              >
+                <IconShare className="w-4 h-4" />
+              </ShareInviteButton>
+              <ClientSettingsButton
+                clientId={clientId}
+                clientName={clientName}
+                className="w-8 h-8 rounded-full bg-[#1D2A0F] flex items-center justify-center text-[#C7E86B]"
+              >
+                <IconSettings className="w-4 h-4" />
+              </ClientSettingsButton>
+            </div>
+          </div>
+        </div>
+
+        <div className="bg-[#F1F0EA] rounded-2xl p-5 flex flex-col items-center text-center">
+          <div className="w-10 h-10 rounded-xl bg-white flex items-center justify-center mb-2 text-gray-700">
+            <IconEdit className="w-5 h-5" />
+          </div>
+          <p className="text-lg font-semibold mb-3">Action</p>
+          {clipboard && (
+            <div className="w-full flex items-center justify-between bg-brand/10 text-brand-dark text-[11px] rounded-full px-3 py-1.5 mb-2">
+              <span className="truncate">Sessione copiata, pronta da incollare</span>
+              <button
+                onClick={() => setClipboard(null)}
+                className="ml-2 shrink-0 hover:text-brand-dark/70"
+                title="Svuota"
+              >
+                ✕
+              </button>
+            </div>
+          )}
+          <button
+            onClick={openNewSession}
+            className="w-full bg-brand text-brand-dark rounded-full px-3 py-2.5 text-sm font-medium mb-2"
+          >
+            + Sessione
+          </button>
+          <div className="flex gap-2 w-full">
+            <div className="relative flex-1">
+              <button
+                onClick={() => setOpenMenu(openMenu === "template" ? null : "template")}
+                className="w-full bg-white rounded-full px-3 py-2 text-xs text-gray-700 hover:bg-gray-50"
+              >
+                Modello di settimana ▾
+              </button>
+              {openMenu === "template" && (
+                <div className="absolute z-10 mt-1 w-60 bg-white rounded-xl shadow-lg border border-gray-100 overflow-hidden text-left">
+                  {templates.length === 0 && (
+                    <p className="px-4 py-3 text-xs text-gray-400">Nessun modello salvato</p>
+                  )}
+                  {templates.map((t) => (
+                    <button
+                      key={t.id}
+                      onClick={() => applyTemplate(t)}
+                      className="w-full text-left px-4 py-2.5 text-xs hover:bg-gray-50 border-b border-gray-100"
+                    >
+                      {t.name}
+                    </button>
+                  ))}
+                  <button
+                    onClick={openSaveAsTemplate}
+                    className="w-full text-left px-4 py-2.5 text-xs text-brand-dark bg-brand/10 hover:bg-brand/20 font-medium"
+                  >
+                    + Salva questa settimana come modello
+                  </button>
+                </div>
+              )}
+            </div>
+            <div className="relative flex-1">
+              <button
+                onClick={() => setOpenMenu(openMenu === "copy" ? null : "copy")}
+                className="w-full bg-white rounded-full px-3 py-2 text-xs text-gray-700 hover:bg-gray-50"
+              >
+                {weekClipboard ? "Settimana copiata ✓ ▾" : "Copia settimana ▾"}
+              </button>
+              {openMenu === "copy" && (() => {
+                const filledCount = days.filter((d) => !!assignments[d.iso]).length;
+                const weekLabel = `${days[0].dayNumber}/${days[0].month} – ${days[6].dayNumber}/${days[6].month}`;
+                const clipCount = weekClipboard ? weekClipboard.items.filter(Boolean).length : 0;
+                const overCount = weekClipboard
+                  ? weekClipboard.items.filter((it, i) => !!it && !!assignments[days[i].iso]).length
+                  : 0;
+                const sameWeek = !!weekClipboard && weekClipboard.sourceStart === days[0].iso;
+                return (
+                  <div className="absolute right-0 z-10 mt-1 w-72 bg-white rounded-2xl shadow-lg border border-gray-100 p-4 text-left">
+                    <p className="text-sm font-semibold">Copia e incolla settimana</p>
+                    <p className="text-xs text-gray-500 mb-3">
+                      Copia una settimana, poi spostati dove vuoi e incollala.
+                    </p>
+
+                    <button
+                      type="button"
+                      onClick={copyWeekToClipboard}
+                      disabled={filledCount === 0}
+                      className="w-full rounded-full bg-gray-900 text-white text-sm py-2 disabled:opacity-40"
+                    >
+                      Copia questa settimana ({filledCount} {filledCount === 1 ? "giorno" : "giorni"})
+                    </button>
+                    <p className="text-[11px] text-gray-400 text-center mt-1">{weekLabel}</p>
+
+                    {weekClipboard && (
+                      <div className="mt-4 pt-4 border-t border-gray-100">
+                        <div className="flex items-center justify-between mb-1">
+                          <p className="text-[11px] font-semibold uppercase tracking-wide text-gray-400">Incolla qui</p>
+                          <button
+                            type="button"
+                            onClick={() => setWeekClipboard(null)}
+                            className="text-[11px] text-gray-400 underline"
+                          >
+                            Svuota
+                          </button>
+                        </div>
+                        <p className="text-xs text-gray-500 mb-2">
+                          Copiata: {weekClipboard.label} · {clipCount} {clipCount === 1 ? "giorno" : "giorni"}
+                        </p>
+                        <div className="grid grid-cols-7 gap-1.5 text-center">
+                          {days.map((d) => (
+                            <span key={d.iso} className="text-[10px] text-gray-400">
+                              {d.label.slice(0, 1).toUpperCase()}
+                            </span>
+                          ))}
+                        </div>
+                        <div className="grid grid-cols-7 gap-1.5 mt-1">
+                          {days.map((d, i) => {
+                            const src = !!weekClipboard.items[i];
+                            const over = !!assignments[d.iso];
+                            let cls = "bg-gray-50 text-transparent";
+                            let txt = "";
+                            if (src && over) {
+                              cls = "bg-amber-100 text-amber-800";
+                              txt = "!";
+                            } else if (src) {
+                              cls = "bg-green-100 text-green-800";
+                              txt = "✓";
+                            } else if (over) {
+                              cls = "border border-gray-300 bg-white text-gray-400";
+                              txt = "•";
+                            }
+                            return (
+                              <span key={d.iso} className={`h-7 rounded-full flex items-center justify-center text-[11px] ${cls}`}>
+                                {txt}
+                              </span>
+                            );
+                          })}
+                        </div>
+                        <p className="text-[11px] text-gray-500 mt-2 mb-3">
+                          {sameWeek
+                            ? "È la settimana che hai copiato: spostati su un'altra."
+                            : overCount > 0
+                            ? `${overCount} ${overCount === 1 ? "giorno già pieno verrà sostituito" : "giorni già pieni verranno sostituiti"}.`
+                            : "Giorni vuoti: nessun problema."}
+                        </p>
+                        <button
+                          type="button"
+                          onClick={pasteWeekFromClipboard}
+                          disabled={sameWeek}
+                          className="w-full rounded-full bg-brand text-gray-900 font-medium text-sm py-2 disabled:opacity-40"
+                        >
+                          Incolla su {weekLabel}
+                        </button>
+                      </div>
+                    )}
+
+                    <div className="mt-4 pt-3 border-t border-gray-100 text-center">
+                      <p className="text-[11px] text-gray-400 mb-1">Oppure porta qui una settimana passata</p>
+                      <div className="flex justify-center gap-2 text-xs">
+                        {[1, 2, 3, 4].map((n) => (
+                          <button
+                            key={n}
+                            type="button"
+                            onClick={() => copyWeekFrom(n)}
+                            className="underline text-gray-600"
+                          >
+                            {n === 1 ? "1 sett. fa" : `${n} sett. fa`}
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+                  </div>
+                );
+              })()}
+            </div>
+          </div>
+        </div>
+      </div>
+
+      {banner && (
+        <div className="bg-green-50 text-green-800 text-xs rounded-xl px-4 py-2.5 mb-3">✓ {banner}</div>
+      )}
+
+      {loading ? (
+        <p className="text-gray-400 text-sm">Caricamento…</p>
+      ) : (
+        <div className="rounded-xl overflow-hidden">
+          <div className="hidden sm:grid sm:grid-cols-4 lg:grid-cols-7 bg-[#E9E8E1]">
+            {days.map((day, i) => (
+              <div
+                key={day.iso}
+                className={`px-3 py-2.5 text-sm font-semibold text-gray-800 ${
+                  i < 6 ? "sm:border-r border-gray-300/60" : ""
+                }`}
+              >
+                {day.label} {day.dayNumber}/{day.month}
+              </div>
+            ))}
+          </div>
+          <div className="grid grid-cols-1 sm:grid-cols-4 lg:grid-cols-7 border border-t-0 border-gray-200">
+            {days.map((day, i) => {
+              const a = assignments[day.iso];
+              const isToday = day.iso === todayIso;
+              return (
+                <div
+                  key={day.iso}
+                  className={`px-3 py-3 min-h-[180px] ${i < 6 ? "sm:border-r border-gray-200" : ""} ${
+                    isToday ? "bg-brand/10" : ""
+                  }`}
+                >
+                  <p className="font-semibold text-sm mb-2 sm:hidden">{day.label} {day.dayNumber}/{day.month}</p>
+                  {a ? (
+                    <div>
+                      {a.activity_type && (
+                        <span className="inline-block bg-brand/30 text-brand-dark text-[10px] font-semibold px-2 py-1 rounded mb-2">
+                          {a.activity_type}
+                        </span>
+                      )}
+                      <p className="font-semibold text-sm mb-1">{a.title}</p>
+                      <div className="space-y-2">
+                        {a.blocks.map((b, bi) => {
+                          const isNote = b.type === "Nota per l'atleta";
+                          const scores = getBlockScores(b);
+                          return (
+                            <div key={bi} className={isNote ? "bg-amber-50 rounded px-2 py-1.5" : ""}>
+                              <p
+                                className={`text-xs font-medium ${
+                                  isNote ? "text-amber-800" : "text-gray-700"
+                                }`}
+                              >
+                                {b.type}
+                              </p>
+                              {htmlToLines(b.description).map((line, li) => (
+                                <p
+                                  key={li}
+                                  className={`text-xs ${isNote ? "text-amber-700" : "text-gray-500"}`}
+                                >
+                                  {line}
+                                </p>
+                              ))}
+                            </div>
+                          );
+                        })}
+                      </div>
+                      {(a.completed || Object.keys(a.client_scores || {}).length > 0) && (
+                        <button
+                          type="button"
+                          onClick={() => setResultsDate(day.iso)}
+                          className="mt-2 w-full text-left rounded-lg bg-green-50 hover:bg-green-100 border border-green-200 px-2 py-1.5"
+                        >
+                          <span className="text-green-700 text-xs font-semibold block">
+                            {a.completed ? "✓ Completato" : "Risultati inseriti"}
+                            {a.fatigue ? ` · fatica ${a.fatigue}/10` : ""}
+                          </span>
+                          <span className="text-green-600 text-[11px] block">Vedi risultati →</span>
+                        </button>
+                      )}
+                      <div className="relative mt-2">
+                        <button
+                          className="text-gray-400 hover:text-gray-700 text-lg leading-none px-1"
+                          onClick={() => setDayMenuOpen(dayMenuOpen === day.iso ? null : day.iso)}
+                        >
+                          ⋯
+                        </button>
+                        {dayMenuOpen === day.iso && (
+                          <div className="absolute z-20 bottom-full mb-1 w-48 bg-white rounded-xl shadow-lg border border-gray-100 overflow-hidden text-left">
+                            <button
+                              onClick={() => {
+                                setEditingDate(day.iso);
+                                setDayMenuOpen(null);
+                              }}
+                              className="w-full flex items-center gap-2 text-left px-3 py-2.5 text-xs hover:bg-gray-50 border-b border-gray-100"
+                            >
+                              <IconEdit className="w-3.5 h-3.5 text-gray-500" />
+                              Modifica
+                            </button>
+                            <Link
+                              href={`/trainer/tabellone/${day.iso}?cliente=${clientId}`}
+                              className="w-full flex items-center gap-2 text-left px-3 py-2.5 text-xs hover:bg-gray-50 border-b border-gray-100"
+                            >
+                              🏆 Tabellone
+                            </Link>
+                            <button
+                              onClick={() => copySessionToClipboard(a)}
+                              className="w-full flex items-center gap-2 text-left px-3 py-2.5 text-xs hover:bg-gray-50 border-b border-gray-100"
+                            >
+                              <IconCopy className="w-3.5 h-3.5 text-gray-500" />
+                              Copia sessione
+                            </button>
+                            <button
+                              onClick={() => deleteDay(day)}
+                              className="w-full flex items-center gap-2 text-left px-3 py-2.5 text-xs text-red-600 hover:bg-red-50"
+                            >
+                              <IconTrash className="w-3.5 h-3.5" />
+                              Elimina scheda
+                            </button>
+                          </div>
+                        )}
+                      </div>
+                    </div>
+                  ) : (
+                    <button
+                      className="w-full h-24 flex flex-col items-center justify-center text-gray-300 hover:text-gray-500"
+                      onClick={() => setEditingDate(day.iso)}
+                    >
+                      <span className="text-2xl">+</span>
+                      {clipboard && (
+                        <span className="text-[10px] text-brand-dark font-medium mt-1">Incolla sessione</span>
+                      )}
+                    </button>
+                  )}
+                </div>
+              );
+            })}
+          </div>
+        </div>
+      )}
+
+      {editingDate && (
+        <WorkoutEditorPanel
+          date={editingDate}
+          contextLabel={`Scheda cliente · ${clientName}`}
+          initial={
+            assignments[editingDate]
+              ? {
+                  title: assignments[editingDate].title,
+                  blocks: assignments[editingDate].blocks,
+                  activityType: assignments[editingDate].activity_type,
+                }
+              : clipboard
+              ? { title: clipboard.title, blocks: clipboard.blocks, activityType: clipboard.activityType }
+              : { title: "", blocks: [], activityType: null }
+          }
+          onCancel={() => setEditingDate(null)}
+          onSave={handleSave}
+          onDelete={assignments[editingDate] ? handleDelete : undefined}
+          saving={saving}
+        />
+      )}
+
+      {showTemplatePrompt && (
+        <div className="fixed inset-0 bg-black/40 flex items-center justify-center z-[60] p-4">
+          <div className="bg-white rounded-2xl w-full max-w-sm p-5 space-y-4">
+            <p className="text-sm font-semibold text-gray-900">Nome del modello</p>
+            <input
+              autoFocus
+              className="input w-full"
+              placeholder='es. "Settimana forza 5x5"'
+              value={templateNameDraft}
+              onChange={(e) => setTemplateNameDraft(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === "Enter") {
+                  const name = templateNameDraft;
+                  setShowTemplatePrompt(false);
+                  saveWeekAsTemplate(name);
+                }
+              }}
+            />
+            <div className="flex justify-end gap-2">
+              <button type="button" onClick={() => setShowTemplatePrompt(false)} className="btn-secondary text-sm">
+                Annulla
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  const name = templateNameDraft;
+                  setShowTemplatePrompt(false);
+                  saveWeekAsTemplate(name);
+                }}
+                className="btn-primary text-sm"
+              >
+                Salva
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+      {resultsDate && assignments[resultsDate] && (() => {
+        const a = assignments[resultsDate];
+        const d = new Date(`${resultsDate}T00:00:00`);
+        return (
+          <div className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-black/40 p-0 sm:p-4" onClick={() => setResultsDate(null)}>
+            <div className="w-full max-w-lg bg-white rounded-t-2xl sm:rounded-2xl max-h-[90vh] overflow-y-auto" onClick={(e) => e.stopPropagation()}>
+              <div className="sticky top-0 bg-white flex items-start justify-between px-5 py-3 border-b border-gray-100">
+                <div>
+                  <p className="font-semibold">{a.title}</p>
+                  <p className="text-xs text-gray-500">
+                    {d.toLocaleDateString("it-IT", { weekday: "long", day: "numeric", month: "long" })}
+                    {a.completed && a.completed_at
+                      ? ` · completato alle ${new Date(a.completed_at).toLocaleTimeString("it-IT", { hour: "2-digit", minute: "2-digit" })}`
+                      : ""}
+                  </p>
+                </div>
+                <button type="button" className="text-gray-400 text-xl leading-none" onClick={() => setResultsDate(null)} aria-label="Chiudi">×</button>
+              </div>
+              <div className="p-5 space-y-4">
+                {a.fatigue ? (
+                  <p className="text-sm bg-gray-50 rounded-lg px-3 py-2">Fatica percepita: <b>{a.fatigue}/10</b></p>
+                ) : null}
+                {a.blocks.map((b, bi) => {
+                  if (b.type === "Nota per l'atleta") return null;
+                  const scores = getBlockScores(b);
+                  const note = readBlockNote(a.client_scores, bi);
+                  const entries = scores
+                    .map((score, si) => ({ score, entry: readClientScoreEntry(a.client_scores, bi, si) }))
+                    .filter((x) => x.entry);
+                  if (entries.length === 0 && !note) return null;
+                  return (
+                    <div key={bi} className="border border-gray-100 rounded-xl p-3">
+                      <p className="text-xs font-semibold text-gray-700">{b.type}</p>
+                      {htmlToLines(b.description).slice(0, 2).map((line, li) => (
+                        <p key={li} className="text-xs text-gray-400">{line}</p>
+                      ))}
+                      {entries.map(({ score, entry }, ei) => {
+                        const e = entry!;
+                        const vals = e.values.filter((v) => v.trim() !== "");
+                        const unit = score.type === "peso" ? " kg" : "";
+                        return (
+                          <div key={ei} className="mt-2">
+                            <p className="text-sm font-semibold text-brand-dark">
+                              🏋️ {displayScoreValue(e, score.aggregation, score.type)} {e.rx ? "RX" : "SC"}
+                            </p>
+                            {vals.length > 1 && (
+                              <p className="text-xs text-gray-500">{vals.map((v) => `${v}${unit}`).join(" · ")}</p>
+                            )}
+                          </div>
+                        );
+                      })}
+                      {note && <p className="mt-2 text-xs text-gray-700 bg-gray-100 rounded px-2 py-1">💬 {note}</p>}
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
+          </div>
+        );
+      })()}
+    </div>
+  );
+}
