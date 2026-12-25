@@ -1,51 +1,85 @@
 import { NextResponse } from "next/server";
-import { createAdminClient } from "@/lib/supabase/admin";
+import { createClient } from "@/lib/supabase/server";
 import { sendPushToProfile } from "@/lib/push";
 
 // POST /api/notifications/workout-completed
-// Body: { clientProfileId: string, workoutTitle?: string }
+// Body: { kind: "individual" | "group", workoutId: string }
 //
 // Chiamata da AllenamentoGiorno.tsx quando un cliente segna un
 // allenamento (individuale o di gruppo) come completato. Risolve il
-// trainer_id a partire dal profile_id del cliente e gli invia una
-// notifica push sul telefono, oltre alla notifica "a campanella"
-// in-app che parte gia' di suo dal trigger SQL su workout_assignments /
-// group_workout_scores.
+// trainer_id a partire dall'utente autenticato e invia una notifica push.
 export async function POST(request: Request) {
-  const body = await request.json().catch(() => null);
-  const clientProfileId = body?.clientProfileId;
-  const workoutTitle = typeof body?.workoutTitle === "string" ? body.workoutTitle : undefined;
-
-  if (!clientProfileId) {
-    return NextResponse.json({ error: "clientProfileId mancante" }, { status: 400 });
+  const supabase = createClient();
+  const {
+    data: { user },
+  } = await supabase.auth.getUser();
+  if (!user) {
+    return NextResponse.json({ error: "Non autorizzato" }, { status: 401 });
   }
 
-  const admin = createAdminClient();
+  const { data: profile } = await supabase
+    .from("profiles")
+    .select("role, full_name")
+    .eq("id", user.id)
+    .maybeSingle();
+  if (profile?.role !== "client") {
+    return NextResponse.json({ error: "Non autorizzato" }, { status: 403 });
+  }
 
-  const { data: client } = await admin
+  const body = await request.json().catch(() => null);
+  const workoutId = typeof body?.workoutId === "string" ? body.workoutId : "";
+  const kind = body?.kind;
+
+  if (!workoutId || (kind !== "individual" && kind !== "group")) {
+    return NextResponse.json({ error: "Allenamento non valido" }, { status: 400 });
+  }
+
+  const { data: client } = await supabase
     .from("clients")
     .select("id, trainer_id")
-    .eq("profile_id", clientProfileId)
+    .eq("profile_id", user.id)
     .maybeSingle();
 
   if (!client?.trainer_id) {
     return NextResponse.json({ ok: false });
   }
 
-  const { data: profile } = await admin
-    .from("profiles")
-    .select("full_name")
-    .eq("id", clientProfileId)
-    .maybeSingle();
+  let workoutTitle: string | undefined;
+  if (kind === "individual") {
+    const { data: workout } = await supabase
+      .from("workout_assignments")
+      .select("title")
+      .eq("id", workoutId)
+      .eq("client_id", client.id)
+      .eq("completed", true)
+      .maybeSingle();
+    if (!workout) return NextResponse.json({ error: "Allenamento non completato" }, { status: 404 });
+    workoutTitle = workout.title;
+  } else {
+    const { data: score } = await supabase
+      .from("group_workout_scores")
+      .select("group_workout_id")
+      .eq("group_workout_id", workoutId)
+      .eq("client_id", client.id)
+      .eq("completed", true)
+      .maybeSingle();
+    if (!score) return NextResponse.json({ error: "Allenamento non completato" }, { status: 404 });
 
-  const clientName = profile?.full_name || "Un cliente";
+    const { data: workout } = await supabase
+      .from("group_workouts")
+      .select("title")
+      .eq("id", score.group_workout_id)
+      .maybeSingle();
+    workoutTitle = workout?.title;
+  }
 
+  const clientName = profile.full_name || "Un cliente";
   await sendPushToProfile(client.trainer_id, {
     title: "Allenamento completato",
     body: workoutTitle
-      ? `${clientName} ha completato: ${workoutTitle}`
-      : `${clientName} ha completato l'allenamento di oggi`,
-    url: `/trainer/clienti/${client.id}`,
+      ? clientName + " ha completato: " + workoutTitle
+      : clientName + " ha completato l'allenamento di oggi",
+    url: "/trainer/clienti/" + client.id,
   });
 
   return NextResponse.json({ ok: true });
