@@ -28,9 +28,12 @@ export default async function ClienteHome() {
     .order("created_at", { ascending: false });
 
   return (
-    <div className="max-w-2xl">
-      <h1 className="text-2xl font-bold mb-1">Ciao {profile.full_name.split(" ")[0]} 👋</h1>
-      <p className="text-gray-500 text-sm mb-5">Ecco cosa c&apos;è in programma oggi.</p>
+    <div className="mx-auto max-w-5xl space-y-4 pb-8">
+      <header className="mb-5">
+        <p className="mb-1 text-xs font-bold uppercase tracking-[.15em] text-lime-700">Il tuo spazio</p>
+        <h1 className="text-3xl font-black tracking-tight">Ciao {profile.full_name.split(" ")[0]}</h1>
+        <p className="mt-1 text-sm text-gray-500">Ecco cosa c&apos;è in programma oggi.</p>
+      </header>
 
       {(pendingPriceChanges || []).map((change: any) => (
         <Link

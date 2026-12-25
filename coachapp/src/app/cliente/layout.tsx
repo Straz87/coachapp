@@ -79,9 +79,9 @@ export default async function ClienteLayout({ children }: { children: React.Reac
     }
 
     return (
-      <div className="flex flex-col md:flex-row">
+      <div className="flex min-h-screen flex-col bg-transparent md:flex-row">
         <SideNav items={[]} fullName={profile.full_name} />
-        <main className="flex-1 flex items-center justify-center p-4 md:p-8 min-h-screen">
+        <main className="flex min-h-screen flex-1 items-center justify-center px-4 pb-24 pt-5 md:px-8 md:py-8">
           <div className="max-w-sm text-center">
             <div className="text-4xl mb-4">🔒</div>
             <h1 className="text-xl font-bold mb-2">{message}</h1>
@@ -94,9 +94,9 @@ export default async function ClienteLayout({ children }: { children: React.Reac
   }
 
   return (
-    <div className="flex flex-col md:flex-row">
+    <div className="flex min-h-screen flex-col bg-transparent md:flex-row">
       <SideNav items={NAV_ITEMS} fullName={profile.full_name} />
-      <main className="flex-1 p-4 md:p-8 min-w-0">{children}</main>
+      <main className="min-w-0 flex-1 px-4 pb-24 pt-5 md:px-7 md:py-8 xl:px-10">{children}</main>
     </div>
   );
 }
