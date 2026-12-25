@@ -7,7 +7,7 @@ import { createClient } from "@/lib/supabase/client";
 import NotificationBell from "@/components/NotificationBell";
 import PushSubscribeButton from "@/components/PushSubscribeButton";
 
-type NavItem = { href: string; label: string; icon: string; short?: string };
+type NavItem = { href: string; label: string; icon: string; short?: string; section?: string };
 
 export default function SideNav({
   items,
@@ -121,7 +121,7 @@ export default function SideNav({
   return (
     <>
       {/* Barra in alto visibile solo su mobile: apre il menu */}
-      <div className="md:hidden sticky top-0 z-30 flex items-center gap-3 bg-white border-b border-gray-100 px-4 py-3">
+      <div className="md:hidden sticky top-0 z-30 flex items-center gap-3 border-b border-gray-200 bg-white/95 px-4 py-3 backdrop-blur-xl">
         <button
           onClick={() => setOpen(true)}
           aria-label="Apri menu"
@@ -129,14 +129,14 @@ export default function SideNav({
         >
           ☰
         </button>
-        <span className="text-lg font-bold flex-1 flex items-center gap-2"><img src="/logo-mark.svg" alt="" className="w-5 h-5 shrink-0" />Hybridmethod</span>
+        <span className="flex flex-1 items-center gap-2 text-base font-extrabold tracking-tight"><img src="/logo-mark.svg" alt="" className="h-6 w-6 shrink-0" />HYBRIDMETHOD <span className="text-xs font-semibold text-lime-600">Coach</span></span>
         {trainerId && showMobileBell && <NotificationBell trainerId={trainerId} />}
       </div>
 
       {/* Barra in basso solo su mobile e solo per i clienti: le sezioni
           principali sempre a un tocco, senza aprire il menu. */}
       {!trainerId && !isTrainer && barList.length > 0 && (
-        <div className="md:hidden fixed bottom-0 left-0 right-0 z-30 bg-white border-t border-gray-100 flex justify-around px-1 pt-2 pb-[max(0.5rem,env(safe-area-inset-bottom))]">
+        <div className="md:hidden fixed bottom-0 left-0 right-0 z-30 flex justify-around border-t border-gray-200 bg-white/95 px-1 pt-2 pb-[max(0.5rem,env(safe-area-inset-bottom))] shadow-[0_-8px_28px_rgba(20,32,54,.08)] backdrop-blur-xl">
           {barList.map((item) => {
             const active =
               item.href === "/cliente"
@@ -185,7 +185,7 @@ export default function SideNav({
       {moreOpen && (
         <div className="md:hidden fixed inset-0 z-50">
           <div className="absolute inset-0 bg-black/30" onClick={() => setMoreOpen(false)} />
-          <div className="absolute bottom-0 left-0 right-0 bg-white rounded-t-3xl px-4 pt-3 pb-[max(1.5rem,env(safe-area-inset-bottom))] shadow-xl">
+        <div className="absolute bottom-0 left-0 right-0 rounded-t-3xl border border-gray-200 bg-white px-4 pt-3 pb-[max(1.5rem,env(safe-area-inset-bottom))] shadow-2xl">
             <div className="mx-auto mb-3 h-1.5 w-10 rounded-full bg-gray-200" />
             <ul className="space-y-1">
               {(moreItems || []).map((item) => (
@@ -217,12 +217,12 @@ export default function SideNav({
       )}
 
       <nav
-        className={`fixed md:static top-0 left-0 z-50 w-72 md:w-64 shrink-0 border-r border-gray-100 bg-white min-h-screen flex flex-col transition-transform duration-200 md:translate-x-0 ${
+        className={`fixed left-0 top-0 z-50 flex min-h-screen w-[min(84vw,19rem)] shrink-0 flex-col border-r border-gray-200 bg-white shadow-2xl transition-transform duration-200 md:sticky md:h-screen md:min-h-0 md:w-[17rem] md:overflow-y-auto md:shadow-[8px_0_30px_rgba(20,32,54,.035)] md:translate-x-0 ${
           open ? "translate-x-0" : "-translate-x-full"
         }`}
       >
-        <div className="px-6 py-6 flex items-center justify-between gap-2">
-          <span className="text-xl font-bold flex items-center gap-2"><img src="/logo-mark.svg" alt="" className="w-[22px] h-[22px] shrink-0" />Hybridmethod</span>
+        <div className="flex items-center justify-between gap-2 border-b border-gray-100 px-5 py-5">
+          <span className="flex items-center gap-2.5"><img src="/logo-mark.svg" alt="" className="h-8 w-8 shrink-0" /><span className="leading-tight"><strong className="block text-[15px] font-black tracking-tight">HYBRIDMETHOD</strong><span className="text-xs font-semibold text-lime-600">Coach workspace</span></span></span>
           <div className="hidden md:block">{trainerId && showDesktopBell && <NotificationBell trainerId={trainerId} />}</div>
           <button
             onClick={() => setOpen(false)}
@@ -233,20 +233,21 @@ export default function SideNav({
           </button>
         </div>
 
-        <ul className="flex-1 px-3 space-y-1">
-          {items.map((item) => {
-            const active = pathname === item.href || pathname.startsWith(item.href + "/");
+        <ul className="flex-1 space-y-1 px-3 py-4">
+          {items.map((item, index) => {
+            const active = item.href === "/trainer" ? pathname === "/trainer" : pathname === item.href || pathname.startsWith(item.href + "/");
             return (
               <li key={item.href}>
+                {item.section && (index === 0 || items[index - 1]?.section !== item.section) && <p className={`${index ? "mt-5" : ""} mb-2 px-3 text-[10px] font-extrabold tracking-[.16em] text-gray-400`}>{item.section}</p>}
                 <Link
                   href={item.href}
                   prefetch={false}
                   onClick={() => setOpen(false)}
-                  className={`flex items-center gap-3 px-3 py-2.5 rounded-xl text-sm font-medium transition ${
-                    active ? "bg-brand text-brand-dark" : "text-gray-600 hover:bg-gray-100"
+                  className={`group flex items-center gap-3 rounded-xl px-3 py-2.5 text-sm font-semibold transition ${
+                    active ? "bg-brand text-brand-dark shadow-sm" : "text-gray-600 hover:bg-gray-50 hover:text-gray-950"
                   }`}
                 >
-                  <span>{item.icon}</span>
+                  <span className={`flex h-8 w-8 shrink-0 items-center justify-center rounded-lg text-base ${active ? "bg-white/55" : "bg-gray-50 group-hover:bg-white"}`}>{item.icon}</span>
                   {item.label}
                 </Link>
               </li>
@@ -254,8 +255,11 @@ export default function SideNav({
           })}
         </ul>
 
-        <div className="px-3 py-4 border-t border-gray-100 space-y-2">
-          <p className="px-3 text-sm text-gray-500 truncate">{fullName}</p>
+        <div className="space-y-2 border-t border-gray-100 px-3 py-4">
+          <div className="mx-1 mb-3 flex items-center gap-3 rounded-2xl bg-gray-50 p-3">
+            <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-gray-900 text-sm font-bold text-white">{fullName.trim().split(/\s+/).slice(0, 2).map((part) => part[0]).join("").toUpperCase()}</span>
+            <div className="min-w-0"><p className="truncate text-sm font-bold text-gray-900">{fullName}</p><p className="text-[11px] text-gray-500">{isTrainer ? "Coach" : "Atleta"}</p></div>
+          </div>
           <PushSubscribeButton />
           {isTrainer && (
             <button

@@ -32,11 +32,14 @@ export default function LoginPage() {
   }
 
   return (
-    <div className="min-h-screen flex items-center justify-center px-4">
-      <form onSubmit={handleLogin} className="card w-full max-w-sm space-y-4">
-        <div className="text-center mb-2">
-          <h1 className="text-2xl font-bold">Bentornato</h1>
-          <p className="text-gray-500 text-sm">Accedi al tuo account Hybridmethod</p>
+    <div className="relative flex min-h-screen items-center justify-center overflow-hidden px-4 py-10">
+      <div aria-hidden="true" className="pointer-events-none absolute -left-24 -top-24 h-80 w-80 rounded-full bg-lime-200/40 blur-3xl" />
+      <div aria-hidden="true" className="pointer-events-none absolute -bottom-28 -right-20 h-96 w-96 rounded-full bg-sky-100/70 blur-3xl" />
+      <form onSubmit={handleLogin} className="card relative w-full max-w-md space-y-5 !p-6 sm:!p-8">
+        <div className="mb-3 text-center">
+          <div className="mb-5 inline-flex items-center gap-2.5"><img src="/logo-mark.svg" alt="" className="h-9 w-9" /><span className="text-lg font-black tracking-tight">HYBRIDMETHOD</span></div>
+          <h1 className="text-2xl font-black">Bentornato</h1>
+          <p className="mt-1 text-sm text-gray-500">Accedi al tuo spazio di allenamento.</p>
         </div>
 
         <div>

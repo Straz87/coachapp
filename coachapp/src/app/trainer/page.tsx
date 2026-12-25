@@ -103,14 +103,51 @@ export default async function TrainerHome() {
   });
 
   return (
-    <div>
-      <div className="flex items-center justify-between mb-6">
+    <div className="mx-auto max-w-[1680px] space-y-6 pb-8">
+      <div className="flex flex-wrap items-center justify-between gap-4 mb-6">
         <div>
-          <h1 className="text-2xl font-bold">Ciao {firstName}</h1>
-          <p className="text-gray-500 text-sm first-letter:uppercase">{todayLabel}</p>
+          <p className="text-xs font-semibold uppercase tracking-[0.16em] text-lime-700">Hybridmethod Coach</p>
+          <h1 className="text-3xl font-black tracking-tight sm:text-4xl">Ciao, {firstName}</h1>
+          <p className="text-gray-500 text-sm first-letter:uppercase">{todayLabel} · La tua attività, organizzata in un unico spazio.</p>
         </div>
         <Link href="/trainer/nuovo-cliente" className="btn-primary">
-          + Cliente
+          + Aggiungi cliente
+        </Link>
+      </div>
+
+      <div className="grid grid-cols-2 xl:grid-cols-4 gap-3 mb-5">
+        <div className="card border-blue-100 bg-gradient-to-br from-white to-blue-50">
+          <p className="text-xs font-medium text-gray-500">Clienti attivi</p>
+          <p className="mt-1 text-3xl font-bold text-gray-900">{counts.attivi}</p>
+          <p className="text-xs text-blue-700">{counts.totale} clienti totali</p>
+        </div>
+        <div className="card border-lime-100 bg-gradient-to-br from-white to-lime-50">
+          <p className="text-xs font-medium text-gray-500">Clienti da seguire</p>
+          <p className="mt-1 text-3xl font-bold text-gray-900">{counts.da_contattare}</p>
+          <p className="text-xs text-lime-800">Attenzione e follow-up</p>
+        </div>
+        <div className="card border-violet-100 bg-gradient-to-br from-white to-violet-50">
+          <p className="text-xs font-medium text-gray-500">Gruppi attivi</p>
+          <p className="mt-1 text-3xl font-bold text-gray-900">{(groupsData || []).length}</p>
+          <p className="text-xs text-violet-700">Gestione gruppi</p>
+        </div>
+        <div className="card border-amber-100 bg-gradient-to-br from-white to-amber-50">
+          <p className="text-xs font-medium text-gray-500">Allenati oggi</p>
+          <p className="mt-1 text-3xl font-bold text-gray-900">{counts.allenati_oggi}</p>
+          <p className="text-xs text-amber-700">Clienti con attività registrata</p>
+        </div>
+      </div>
+
+      <div className="grid md:grid-cols-2 gap-3 mb-6">
+        <Link href="/trainer/programmazione" className="card group flex items-center gap-4 hover:border-lime-300 hover:shadow-md transition">
+          <span className="w-12 h-12 rounded-2xl bg-lime-100 text-lime-700 flex items-center justify-center text-2xl">▦</span>
+          <span className="min-w-0 flex-1"><strong className="block">Programmazione</strong><span className="text-sm text-gray-500">Crea e organizza i tuoi cicli di allenamento.</span></span>
+          <span className="text-lime-700 font-semibold">Apri →</span>
+        </Link>
+        <Link href="/trainer/calendario" className="card group flex items-center gap-4 hover:border-lime-300 hover:shadow-md transition">
+          <span className="w-12 h-12 rounded-2xl bg-blue-100 text-blue-700 flex items-center justify-center text-2xl">▣</span>
+          <span className="min-w-0 flex-1"><strong className="block">Calendario clienti</strong><span className="text-sm text-gray-500">Gestisci le schede assegnate a clienti e gruppi.</span></span>
+          <span className="text-blue-700 font-semibold">Apri →</span>
         </Link>
       </div>
 
@@ -120,52 +157,14 @@ export default async function TrainerHome() {
           .map((c) => ({ id: c.id, name: c.profiles?.full_name || "Cliente" }))}
       />
 
-      {/* Telefono: due numeri essenziali. */}
-      <div className="sm:hidden grid grid-cols-2 gap-3 mb-5">
-        <div className="card">
-          <p className="text-gray-400 text-xs">Attivi</p>
-          <p className="text-2xl font-bold">
-            {counts.attivi} <span className="text-xs font-normal text-gray-400">su {counts.totale}</span>
-          </p>
-        </div>
-        <div className="card">
-          <p className="text-gray-400 text-xs">Allenati oggi</p>
-          <p className="text-2xl font-bold">
-            {counts.allenati_oggi}{" "}
-            <span className="text-xs font-normal text-gray-400">su {counts.attivi}</span>
-          </p>
-        </div>
-      </div>
+      <section className="space-y-3">
+        <div className="flex flex-wrap items-end justify-between gap-3"><div><h2 className="text-xl font-extrabold tracking-tight">I tuoi clienti</h2><p className="mt-1 text-sm text-gray-500">Stato, attività recente e prossime scadenze.</p></div><span className="rounded-full border border-gray-200 bg-white px-3 py-1.5 text-xs font-semibold text-gray-600">{counts.totale} profili</span></div>
+        <ClientList clients={rows} />
+      </section>
 
-      {/* Tablet e desktop: riepilogo completo. */}
-      <div className="hidden sm:grid grid-cols-5 gap-4 mb-6">
-        <div className="card">
-          <p className="text-gray-400 text-xs">Totale</p>
-          <p className="text-2xl font-bold">{counts.totale}</p>
-        </div>
-        <div className="card">
-          <p className="text-gray-400 text-xs">Attivi</p>
-          <p className="text-2xl font-bold text-green-600">{counts.attivi}</p>
-        </div>
-        <div className="card">
-          <p className="text-gray-400 text-xs">In scadenza</p>
-          <p className="text-2xl font-bold text-yellow-600">{counts.in_scadenza}</p>
-        </div>
-        <div className="card">
-          <p className="text-gray-400 text-xs">Scaduti</p>
-          <p className="text-2xl font-bold text-red-600">{counts.scaduti}</p>
-        </div>
-        <div className="card">
-          <p className="text-gray-400 text-xs">Da contattare</p>
-          <p className="text-2xl font-bold text-orange-600">{counts.da_contattare}</p>
-        </div>
-      </div>
-
-      <ClientList clients={rows} />
-
-      <details className="mt-8">
-        <summary className="cursor-pointer text-sm text-gray-500">Link di iscrizione pubblico</summary>
-        <div className="mt-3">
+      <details className="card group !p-0">
+        <summary className="flex cursor-pointer list-none items-center justify-between px-5 py-4 text-sm font-bold"><span>Link di iscrizione pubblico</span><span className="text-gray-400 transition group-open:rotate-180">⌄</span></summary>
+        <div className="border-t border-gray-100 p-4 sm:p-5">
           <PublicLinkManager trainerId={profile.id} groups={groupsData || []} />
         </div>
       </details>

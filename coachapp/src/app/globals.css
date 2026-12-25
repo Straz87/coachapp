@@ -2,51 +2,98 @@
 @tailwind components;
 @tailwind utilities;
 
+:root {
+  color-scheme: light;
+  --surface: #ffffff;
+  --canvas: #f5f7fb;
+  --ink: #11151b;
+  --muted: #687281;
+  --line: #e4e9f1;
+  --lime: #b7f600;
+  --lime-soft: #efffc1;
+}
+
+html { min-height: 100%; background: var(--canvas); }
 body {
-  @apply bg-gray-50 text-gray-900;
+  @apply min-h-screen text-gray-900 antialiased;
+  background:
+    radial-gradient(ellipse at 86% 0%, rgba(183, 246, 0, .055), transparent 30rem),
+    var(--canvas);
+  color: var(--ink);
 }
 
-.card {
-  @apply bg-white rounded-2xl shadow-sm border border-gray-100 p-5;
+::selection { background: #d7fb68; color: #10150a; }
+h1, h2, h3 { letter-spacing: -.025em; }
+a { text-underline-offset: 3px; }
+button, a { -webkit-tap-highlight-color: transparent; }
+button:focus-visible, a:focus-visible, input:focus-visible, textarea:focus-visible, select:focus-visible {
+  outline: 3px solid rgba(126, 181, 0, .42);
+  outline-offset: 2px;
 }
 
-.btn-primary {
-  @apply bg-brand text-brand-dark font-semibold rounded-full px-5 py-2.5 hover:opacity-90 transition disabled:opacity-50;
+/* In tutte le sezioni, titoli e superfici seguono la stessa gerarchia della
+   programmazione: pagina ariosa, titoli leggibili e pannelli puliti. */
+main { min-width: 0; }
+main h1 {
+  color: #11151b;
+  font-size: clamp(1.7rem, 2.4vw, 2.15rem);
+  font-weight: 800;
+  line-height: 1.12;
+  letter-spacing: -.045em;
+}
+main h2 { color: #171c24; font-weight: 750; }
+main h3 { color: #202734; font-weight: 700; }
+main .card { transition: border-color .18s ease, box-shadow .18s ease; }
+main table { border-color: var(--line); }
+main th {
+  color: #687281;
+  background: #f7f9fc;
+  font-size: .72rem;
+  font-weight: 700;
+  letter-spacing: .045em;
+  text-transform: uppercase;
+}
+main td, main th { border-color: var(--line); }
+main select:not([class*="rounded-full"]), main input:not([type="checkbox"]):not([type="radio"]), main textarea {
+  border-color: #dce3ed;
+  border-radius: .8rem;
+}
+main input[type="checkbox"], main input[type="radio"] { accent-color: #83b800; }
+main hr { border-color: var(--line); }
+
+@layer components {
+  .card {
+    @apply rounded-2xl border bg-white p-5;
+    border-color: var(--line);
+    box-shadow: 0 2px 8px rgba(20, 32, 54, .035), 0 12px 28px rgba(20, 32, 54, .025);
+  }
+  .btn-primary {
+    @apply inline-flex items-center justify-center gap-2 rounded-xl px-5 py-2.5 font-semibold text-gray-950 transition;
+    background: var(--lime);
+    box-shadow: 0 2px 0 rgba(68, 91, 0, .1);
+  }
+  .btn-primary:hover { background: #a9e800; transform: translateY(-1px); }
+  .btn-primary:disabled { @apply cursor-not-allowed opacity-50; transform: none; }
+  .btn-secondary {
+    @apply inline-flex items-center justify-center gap-2 rounded-xl border bg-white px-4 py-2.5 font-semibold text-gray-800 transition;
+    border-color: var(--line);
+  }
+  .btn-secondary:hover { @apply bg-gray-50; border-color: #ccd5e2; }
+  .input {
+    @apply w-full rounded-xl border bg-white px-4 py-2.5 text-gray-900 transition;
+    border-color: #dce3ed;
+  }
+  .input:focus { @apply outline-none ring-2 ring-lime-200; border-color: #93c900; }
+  .badge-attivo { @apply rounded-full bg-lime-100 px-2.5 py-1 text-xs font-semibold text-lime-800; }
+  .badge-in_scadenza { @apply rounded-full bg-amber-100 px-2.5 py-1 text-xs font-semibold text-amber-800; }
+  .badge-scaduto { @apply rounded-full bg-red-100 px-2.5 py-1 text-xs font-semibold text-red-700; }
+  .badge-sospeso { @apply rounded-full bg-gray-200 px-2.5 py-1 text-xs font-semibold text-gray-600; }
+  .badge-in_attesa_pagamento { @apply rounded-full bg-blue-100 px-2.5 py-1 text-xs font-semibold text-blue-700; }
 }
 
-.btn-secondary {
-  @apply bg-gray-100 text-gray-800 font-semibold rounded-full px-5 py-2.5 hover:bg-gray-200 transition;
-}
+/* Evita lo zoom automatico di Safari su iPhone/iPad quando si apre un campo. */
+input, textarea, select, [contenteditable="true"] { font-size: 16px !important; }
 
-.input {
-  @apply w-full border border-gray-200 rounded-xl px-4 py-2.5 focus:outline-none focus:ring-2 focus:ring-brand;
-}
-
-.badge-attivo {
-  @apply bg-green-100 text-green-700 text-xs font-semibold px-2.5 py-1 rounded-full;
-}
-.badge-in_scadenza {
-  @apply bg-yellow-100 text-yellow-700 text-xs font-semibold px-2.5 py-1 rounded-full;
-}
-.badge-scaduto {
-  @apply bg-red-100 text-red-700 text-xs font-semibold px-2.5 py-1 rounded-full;
-}
-.badge-sospeso {
-  @apply bg-gray-200 text-gray-600 text-xs font-semibold px-2.5 py-1 rounded-full;
-}
-.badge-in_attesa_pagamento {
-  @apply bg-blue-100 text-blue-700 text-xs font-semibold px-2.5 py-1 rounded-full;
-}
-
-/* iOS/iPadOS Safari fa uno zoom automatico sulla pagina quando il focus va
-   su un campo con font-size sotto i 16px (succede con alcuni input in
-   text-sm/text-xs e con l'editor di testo degli allenamenti). Lavorando da
-   iPad questo zoom indesiderato è molto fastidioso: forziamo tutti i campi
-   di testo a restare leggibili almeno a 16px per evitarlo, senza toccare
-   ogni singolo componente. */
-input,
-textarea,
-select,
-[contenteditable="true"] {
-  font-size: 16px !important;
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after { scroll-behavior: auto !important; transition-duration: .01ms !important; animation-duration: .01ms !important; }
 }
