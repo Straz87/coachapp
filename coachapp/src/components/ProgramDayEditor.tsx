@@ -105,6 +105,7 @@ export default function ProgramDayEditor({
 
       {editingDay && (
         <WorkoutEditorPanel
+          contextLabel={`Programma · Giorno ${editingDay}`}
           initial={
             days[editingDay]
               ? {

@@ -626,6 +626,7 @@ className="w-full flex items-center gap-2 text-left px-3 py-2.5 text-xs hover:bg
       {editingDate && (
         <WorkoutEditorPanel
           date={editingDate}
+          contextLabel={`Programmazione gruppo · ${groupName}`}
           initial={
             workouts[editingDate]
               ? {

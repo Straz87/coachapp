@@ -937,6 +937,7 @@ export default function WeekCalendar({
       {editingDate && (
         <WorkoutEditorPanel
           date={editingDate}
+          contextLabel={`Scheda cliente · ${clientName}`}
           initial={
             assignments[editingDate]
               ? {

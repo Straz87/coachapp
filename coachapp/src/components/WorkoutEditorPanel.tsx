@@ -313,6 +313,7 @@ function buildExerciseHtml(v: ExerciseFieldsValue): string {
 export default function WorkoutEditorPanel({
   initial,
   date,
+  contextLabel,
   onCancel,
   onSave,
   onDelete,
@@ -320,6 +321,7 @@ export default function WorkoutEditorPanel({
 }: {
   initial: WorkoutDraft;
   date?: string;
+  contextLabel?: string;
   onCancel: () => void;
   onSave: (draft: WorkoutDraft) => void;
   onDelete?: () => void;
@@ -480,8 +482,8 @@ export default function WorkoutEditorPanel({
   const datePill = formatDatePill(date);
 
   const shell = (children: React.ReactNode) => (
-    <div className="fixed inset-0 z-50 pointer-events-none">
-      <div className="absolute inset-y-0 right-0 w-full sm:max-w-md h-full bg-white overflow-y-auto p-6 space-y-5 shadow-2xl border-l border-gray-200 pointer-events-auto">
+    <div className="fixed inset-0 z-50 bg-slate-950/35 p-0 sm:p-4 lg:p-6">
+      <div className={`mx-auto h-full w-full overflow-y-auto rounded-none sm:rounded-[28px] bg-[#f7f9fc] shadow-2xl ${editing !== null ? "max-w-3xl" : "max-w-7xl"}`}>
         {children}
       </div>
     </div>
@@ -490,26 +492,17 @@ export default function WorkoutEditorPanel({
   // ---- Schermata di modifica di un singolo blocco ----
   if (editing !== null && blocks[editing]) {
     return shell(
-      <>
-        <div className="sticky top-0 z-10 -mx-6 -mt-6 px-6 py-3 bg-white border-b border-gray-100 flex items-center justify-between">
-          <button type="button" onClick={closeEdit} className="text-sm text-gray-500">
-            ← Scheda
-          </button>
-          <span className="font-semibold">{typeLabel(blocks[editing].type)}</span>
-          <button type="button" onClick={closeEdit} className="btn-primary text-sm py-1.5 px-5">
-            Fatto
-          </button>
+      <div className="min-h-full bg-white">
+        <div className="sticky top-0 z-10 flex items-center justify-between border-b border-slate-200 bg-white/95 px-5 py-4 backdrop-blur sm:px-8">
+          <button type="button" onClick={closeEdit} className="rounded-xl border border-slate-200 px-4 py-2 text-sm font-semibold text-slate-700">← Torna alla sessione</button>
+          <span className="hidden font-semibold text-slate-800 sm:block">{typeLabel(blocks[editing].type)}</span>
+          <button type="button" onClick={closeEdit} className="btn-primary px-5 py-2">Fatto</button>
         </div>
-        <BlockEditor
-          key={editing}
-          block={blocks[editing]}
-          index={editing}
-          total={blocks.length}
-          onChange={(patch) => updateBlock(editing, patch)}
-          onRemove={() => removeBlock(editing)}
-          onMove={(d) => moveBlock(editing, d)}
-        />
-      </>
+        <div className="mx-auto max-w-4xl p-5 sm:p-8">
+          <div className="mb-6"><p className="text-xs font-bold uppercase tracking-[.16em] text-lime-600">Dettaglio blocco · {editing + 1} di {blocks.length}</p><h2 className="mt-1 text-2xl font-bold text-slate-900">{typeLabel(blocks[editing].type)}</h2></div>
+          <BlockEditor key={editing} block={blocks[editing]} index={editing} total={blocks.length} onChange={(patch) => updateBlock(editing, patch)} onRemove={() => removeBlock(editing)} onMove={(d) => moveBlock(editing, d)} />
+        </div>
+      </div>
     );
   }
 
@@ -546,77 +539,23 @@ export default function WorkoutEditorPanel({
   return (
     <>
       {shell(
-        <>
-          <div className="flex items-center gap-2 text-gray-400">
-            <IconEdit className="w-4 h-4" />
-            <p className="text-xs font-medium uppercase tracking-wide">Modifica la sessione</p>
-          </div>
-
-          <input
-            className="w-full text-xl font-semibold border-none outline-none px-0 placeholder:text-gray-300"
-            value={title}
-            onChange={(e) => setTitle(e.target.value)}
-            placeholder="es. WOD, Giorno 1…"
-          />
-
-          <div className="flex flex-wrap gap-2">
-            {datePill && (
-              <span className="bg-gray-100 text-gray-600 rounded-full px-4 py-1.5 text-sm">{datePill}</span>
-            )}
-            {ACTIVITY_TYPES.map((t) => (
-              <button
-                key={t}
-                type="button"
-                onClick={() => setActivityType(activityType === t ? null : t)}
-                className={
-                  activityType === t
-                    ? "bg-brand text-brand-dark font-semibold rounded-full px-4 py-1.5 text-sm"
-                    : "bg-gray-100 text-gray-700 rounded-full px-4 py-1.5 text-sm hover:bg-gray-200"
-                }
-              >
-                {t}
-              </button>
-            ))}
-          </div>
-
-          {blocks.length === 0 && pasteBox}
-
-          {blocks.length > 0 && (
-            <div className="rounded-2xl border border-gray-100 overflow-hidden">
-              {blocks.map((block, i) => {
-                const timer = timerSummary(block);
-                return (
-                  <button
-                    key={i}
-                    id={"block-" + i}
-                    type="button"
-                    onClick={() => setEditing(i)}
-                    className="w-full flex items-center gap-3 px-4 py-3.5 text-left border-t first:border-t-0 border-gray-100 hover:bg-gray-50"
-                  >
-                    <span className="w-5 shrink-0 text-sm text-gray-400">{i + 1}</span>
-                    <span className="min-w-0 flex-1">
-                      <span className="block font-semibold text-[15px]">{typeLabel(block.type)}</span>
-                      <span className="block text-xs text-gray-500 truncate">
-                        {timer ? `${timer} · ` : ""}
-                        {blockPreview(block)}
-                      </span>
-                    </span>
-                    <span className="text-gray-300 shrink-0">›</span>
-                  </button>
-                );
-              })}
-            </div>
-          )}
-
-          <button
-            type="button"
-            onClick={() => setSheetOpen(true)}
-            className="w-full rounded-2xl border-2 border-dashed border-gray-300 py-3.5 text-[15px] text-gray-600 hover:bg-gray-50"
-          >
-            + Aggiungi blocco
-          </button>
-
-          <div className="flex flex-wrap items-center gap-2">
+        <div className="min-h-full text-slate-900">
+          <header className="sticky top-0 z-20 flex items-center justify-between gap-4 border-b border-slate-200 bg-white/95 px-5 py-4 backdrop-blur sm:px-8">
+            <div className="flex min-w-0 items-center gap-3"><div className="grid h-11 w-11 shrink-0 place-items-center rounded-2xl bg-lime-100 text-lime-700"><IconEdit className="h-5 w-5" /></div><div className="min-w-0"><p className="truncate text-xs font-semibold uppercase tracking-wide text-slate-500">{contextLabel || "Programmazione allenamento"}</p><p className="text-lg font-bold">Componi sessione</p></div></div>
+            <button type="button" onClick={onCancel} className="rounded-xl border border-slate-200 px-4 py-2 text-sm font-semibold text-slate-600">Chiudi</button>
+          </header>
+          <div className="grid gap-6 p-4 sm:p-7 lg:grid-cols-[minmax(0,1fr)_300px]">
+            <main className="space-y-5">
+              <section className="rounded-3xl border border-slate-200 bg-white p-5 shadow-sm sm:p-7">
+                <div className="mb-5 flex flex-wrap items-center gap-2 text-xs font-semibold text-slate-500">{datePill && <span className="rounded-full bg-slate-100 px-3 py-1.5">{datePill}</span>}<span className="rounded-full bg-lime-50 px-3 py-1.5 text-lime-800">{blocks.length} {blocks.length === 1 ? "blocco" : "blocchi"}</span></div>
+                <label className="mb-2 block text-xs font-bold uppercase tracking-wide text-slate-500">Nome della sessione</label>
+                <input className="w-full rounded-2xl border border-slate-200 bg-slate-50 px-4 py-3 text-xl font-bold outline-none focus:border-lime-400 focus:ring-4 focus:ring-lime-100" value={title} onChange={(e) => setTitle(e.target.value)} placeholder="es. Forza · Lower body" />
+                <div className="mt-5"><p className="mb-2 text-xs font-bold uppercase tracking-wide text-slate-500">Focus allenamento</p><div className="flex flex-wrap gap-2">{ACTIVITY_TYPES.map((t) => <button key={t} type="button" onClick={() => setActivityType(activityType === t ? null : t)} className={activityType === t ? "rounded-xl bg-lime-400 px-4 py-2 text-sm font-bold text-slate-950 shadow-sm" : "rounded-xl border border-slate-200 bg-white px-4 py-2 text-sm font-medium text-slate-600 hover:border-lime-300"}>{t}</button>)}</div></div>
+              </section>
+              {blocks.length === 0 && <section className="rounded-3xl border border-slate-200 bg-white p-5 shadow-sm sm:p-7"><h2 className="mb-4 text-lg font-bold">Inizia a costruire l’allenamento</h2>{pasteBox}</section>}
+              {blocks.length > 0 && <section className="space-y-3"><div className="flex items-end justify-between px-1"><div><p className="text-xs font-bold uppercase tracking-wide text-lime-700">Struttura della sessione</p><h2 className="text-xl font-bold">Blocchi allenamento</h2></div><span className="text-sm text-slate-500">Seleziona un blocco per modificarlo</span></div>{blocks.map((block, i) => { const timer = timerSummary(block); const colors = ["border-sky-200 bg-sky-50", "border-violet-200 bg-violet-50", "border-amber-200 bg-amber-50", "border-emerald-200 bg-emerald-50"]; return <button key={i} id={"block-" + i} type="button" onClick={() => setEditing(i)} className={`group flex w-full items-start gap-4 rounded-2xl border p-4 text-left shadow-sm transition hover:-translate-y-0.5 hover:shadow-md sm:p-5 ${colors[i % colors.length]}`}><span className="grid h-10 w-10 shrink-0 place-items-center rounded-xl bg-white text-sm font-bold text-slate-700 shadow-sm">{String(i + 1).padStart(2, "0")}</span><span className="min-w-0 flex-1"><span className="flex flex-wrap items-center gap-2"><span className="text-lg font-bold">{typeLabel(block.type)}</span>{timer && <span className="rounded-full bg-white/80 px-2.5 py-1 text-xs font-semibold text-slate-600">{timer}</span>}</span><span className="mt-1 block text-sm leading-6 text-slate-600">{blockPreview(block)}</span></span><span className="rounded-lg bg-white/70 px-3 py-2 text-sm font-bold text-slate-600 group-hover:bg-white">Modifica →</span></button>; })}</section>}
+              <button type="button" onClick={() => setSheetOpen(true)} className="w-full rounded-2xl border-2 border-dashed border-slate-300 bg-white px-4 py-4 text-left text-sm font-bold text-slate-700 transition hover:border-lime-400 hover:bg-lime-50"><span className="mr-2 inline-grid h-7 w-7 place-items-center rounded-lg bg-lime-400 text-lg">+</span>Aggiungi una sezione alla sessione</button>
+              <div className="flex flex-wrap items-center gap-2 rounded-2xl border border-slate-200 bg-white p-4">
             {templates.length > 0 && (
               <select
                 className="input text-sm w-auto"
@@ -644,8 +583,14 @@ export default function WorkoutEditorPanel({
             {templateMsg && <span className="text-xs text-green-600">{templateMsg}</span>}
           </div>
 
-          <div className="sticky bottom-0 -mx-6 -mb-6 px-6 py-3 bg-white flex items-center justify-between border-t border-gray-100">
-            <div className="flex gap-2">
+            </main>
+            <aside className="space-y-4 lg:sticky lg:top-24 lg:self-start">
+              <section className="rounded-3xl border border-slate-200 bg-white p-5 shadow-sm"><p className="text-xs font-bold uppercase tracking-wide text-slate-500">Riepilogo</p><h3 className="mt-1 truncate text-xl font-bold">{title || "Nuovo allenamento"}</h3><div className="mt-4 space-y-3 text-sm"><div className="flex justify-between border-b border-slate-100 pb-3"><span className="text-slate-500">Destinazione</span><strong>{contextLabel || "Cliente"}</strong></div><div className="flex justify-between border-b border-slate-100 pb-3"><span className="text-slate-500">Focus</span><strong>{activityType || "Da definire"}</strong></div><div className="flex justify-between"><span className="text-slate-500">Sezioni</span><strong>{blocks.length}</strong></div></div></section>
+              <section className="rounded-3xl border border-lime-200 bg-lime-50 p-5"><h3 className="font-bold">Suggerimento</h3><p className="mt-1 text-sm leading-5 text-slate-600">Organizza la sessione in sezioni: warm up, parte principale, accessori e defaticamento.</p></section>
+            </aside>
+          </div>
+          <footer className="sticky bottom-0 z-20 flex flex-wrap items-center justify-between gap-3 border-t border-slate-200 bg-white/95 px-5 py-4 backdrop-blur sm:px-8">
+            <div className="flex flex-wrap gap-2">
               <button onClick={onCancel} className="btn-secondary">
                 Annulla
               </button>
@@ -658,8 +603,8 @@ export default function WorkoutEditorPanel({
             <button onClick={handleSave} disabled={saving} className="btn-primary">
               {saving ? "Salvataggio…" : "Salva"}
             </button>
-          </div>
-        </>
+          </footer>
+        </div>
       )}
 
       {sheetOpen && (
