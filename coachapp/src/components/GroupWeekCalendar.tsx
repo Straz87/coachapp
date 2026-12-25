@@ -70,6 +70,8 @@ export default function GroupWeekCalendar({
   const [workouts, setWorkouts] = useState<Record<string, GroupWorkout>>({});
   const [loading, setLoading] = useState(true);
   const [editingDate, setEditingDate] = useState<string | null>(initialDate || null);
+  const [selectedDate, setSelectedDate] = useState<string>(initialDate || toISODate(new Date()));
+  const [detailsOpen, setDetailsOpen] = useState(true);
   const [saving, setSaving] = useState(false);
   const [templates, setTemplates] = useState<WeekTemplate[]>([]);
   const [openMenu, setOpenMenu] = useState<"template" | "copy" | null>(null);
@@ -320,11 +322,14 @@ export default function GroupWeekCalendar({
   }
 
   function goToday() {
-    setWeekStart(startOfWeek(new Date()));
+    const todayWeek = startOfWeek(new Date());
+    setWeekStart(todayWeek);
+    setSelectedDate(todayIso);
+    setDetailsOpen(true);
   }
 
   function openNewSession() {
-    const target = days.find((d) => d.iso === todayIso)?.iso || days[0].iso;
+    const target = days.find((d) => d.iso === selectedDate)?.iso || days.find((d) => d.iso === todayIso)?.iso || days[0].iso;
     setEditingDate(target);
   }
 
@@ -363,7 +368,8 @@ export default function GroupWeekCalendar({
             </button>
             <button
               className="text-gray-500 hover:text-gray-800 text-sm"
-              onClick={() => setWeekStart(addDays(weekStart, -7))}
+              onClick={() => { const next = addDays(weekStart, -7); setWeekStart(next); setSelectedDate(getWeekDays(next)[0].iso); setDetailsOpen(true); }}
+              aria-label="Settimana precedente"
             >
               ←
             </button>
@@ -372,7 +378,8 @@ export default function GroupWeekCalendar({
             </span>
             <button
               className="text-gray-500 hover:text-gray-800 text-sm"
-              onClick={() => setWeekStart(addDays(weekStart, 7))}
+              onClick={() => { const next = addDays(weekStart, 7); setWeekStart(next); setSelectedDate(getWeekDays(next)[0].iso); setDetailsOpen(true); }}
+              aria-label="Settimana successiva"
             >
               →
             </button>
@@ -507,125 +514,34 @@ export default function GroupWeekCalendar({
       {loading ? (
         <p className="text-gray-400 text-sm">Caricamento…</p>
       ) : (
-        <div className="rounded-xl overflow-hidden">
-                  <div className="hidden sm:grid sm:grid-cols-4 lg:grid-cols-7 bg-[#E9E8E1]">
-            {days.map((day, i) => (
-              <div
-                key={day.iso}
-                className={`px-3 py-2.5 text-sm font-semibold text-gray-800 ${
-                  i < 6 ? "sm:border-r border-gray-300/60" : ""
-                }`}
-              >
-                {day.label} {day.dayNumber}/{day.month}
-              </div>
-            ))}
-          </div>
-          <div className="grid grid-cols-1 sm:grid-cols-4 lg:grid-cols-7 border border-t-0 border-gray-200">
-            {days.map((day, i) => {
-              const w = workouts[day.iso];
-              const isToday = day.iso === todayIso;
-              return (
-                <div
-                  key={day.iso}
-                  className={`px-3 py-3 min-h-[180px] ${i < 6 ? "sm:border-r border-gray-200" : ""} ${
-                    isToday ? "bg-brand/10" : ""
-                  }`}
-                >
-                  <p className="font-semibold text-sm mb-2 sm:hidden">{day.label} {day.dayNumber}/{day.month}</p>
-                  {w ? (
-                    <div>
-                      {w.activity_type && (
-                        <span className="inline-block bg-brand/30 text-brand-dark text-[10px] font-semibold px-2 py-1 rounded mb-2">
-                          {w.activity_type}
-                        </span>
-                      )}
-                      <p className="font-semibold text-sm mb-1">{w.title}</p>
-                      <div className="space-y-2">
-                        {w.blocks.map((b, bi) => {
-                          const isNote = b.type === "Nota per l'atleta";
-                          return (
-                            <div key={bi} className={isNote ? "bg-amber-50 rounded px-2 py-1.5" : ""}>
-                              <p
-                                className={`text-xs font-medium ${
-                                  isNote ? "text-amber-800" : "text-gray-700"
-                                }`}
-                              >
-                                {b.type}
-                              </p>
-                              {htmlToLines(b.description).map((line, li) => (
-                                <p
-                                  key={li}
-                                  className={`text-xs break-words ${isNote ? "text-amber-700" : "text-gray-500"}`}
-                                >
-                                  {line}
-                                </p>
-                              ))}
-                            </div>
-                          );
-                        })}
-                      </div>
-                      <div className="relative mt-2">
-                        <button
-                          className="text-gray-400 hover:text-gray-700 text-sm px-1"
-                          onClick={() => setDayMenuOpen(dayMenuOpen === day.iso ? null : day.iso)}
-                        >
-                          •••
-                        </button>
-                        {dayMenuOpen === day.iso && (
-                          <div className="absolute z-20 bottom-full mb-1 w-48 bg-white rounded-xl shadow-lg border border-gray-100 overflow-hidden text-left">
-                            <button
-                              onClick={() => {
-                                setEditingDate(day.iso);
-                                setDayMenuOpen(null);
-                              }}
-                              className="w-full flex items-center gap-2 text-left px-3 py-2.5 text-xs hover:bg-gray-50 border-b border-gray-100"
-                            >
-                              <IconEdit className="w-3.5 h-3.5" />
-                              Modifica
-                            </button>
-                            <Link
-href={`/trainer/tabellone/${day.iso}?g=${w.id}`}
-className="w-full flex items-center gap-2 text-left px-3 py-2.5 text-xs hover:bg-gray-50 border-b border-gray-100"
->
-🏆 Tabellone
-</Link>
-<button
-                              onClick={() => copySessionToClipboard(w)}
-                              className="w-full flex items-center gap-2 text-left px-3 py-2.5 text-xs hover:bg-gray-50 border-b border-gray-100"
-                            >
-                              <IconCopy className="w-3.5 h-3.5" />
-                              Copia sessione
-                            </button>
-                            <button
-                              onClick={() => deleteDay(day)}
-                              className="w-full flex items-center gap-2 text-left px-3 py-2.5 text-xs text-red-600 hover:bg-red-50"
-                            >
-                              <IconTrash className="w-3.5 h-3.5" />
-                              Elimina scheda
-                            </button>
-                          </div>
-                        )}
-                      </div>
-                    </div>
-                  ) : (
-                    <button
-                      className="w-full h-24 flex flex-col items-center justify-center text-gray-300 hover:text-gray-500"
-                      onClick={() => setEditingDate(day.iso)}
-                    >
-                      <span className="text-2xl leading-none">+</span>
-                      {clipboard && <span className="text-[10px] text-brand-dark mt-1">Incolla sessione</span>}
-                    </button>
-                  )}
-                </div>
-              );
-            })}
-          </div>
+        <div className="grid gap-4 xl:grid-cols-[minmax(0,1fr)_330px]">
+          <section className="min-w-0 rounded-3xl border border-slate-200 bg-white p-3 shadow-sm sm:p-4">
+            <div className="mb-3 flex flex-wrap items-center justify-between gap-2 px-1">
+              <div><p className="text-xs font-bold uppercase tracking-wide text-lime-700">Settimana gruppo</p><h2 className="text-lg font-bold text-slate-900">Allenamenti di {groupName}</h2></div>
+              <button type="button" aria-expanded={detailsOpen} aria-controls="group-day-details" onClick={() => setDetailsOpen((open) => !open)} className="rounded-xl border border-slate-200 px-3 py-2 text-xs font-semibold text-slate-700 xl:hidden">{detailsOpen ? "Nascondi dettagli" : "Dettagli giorno"}</button>
+            </div>
+            <div className="grid grid-cols-2 gap-2 sm:grid-cols-4 lg:grid-cols-7">
+              {days.map((day, i) => {
+                const w = workouts[day.iso];
+                const active = selectedDate === day.iso;
+                const isToday = day.iso === todayIso;
+                const tone = ["border-sky-200 bg-sky-50", "border-violet-200 bg-violet-50", "border-amber-200 bg-amber-50", "border-emerald-200 bg-emerald-50"][i % 4];
+                return <button key={day.iso} type="button" aria-pressed={active} onClick={() => { setSelectedDate(day.iso); setDetailsOpen(true); }} className={`min-h-[180px] rounded-2xl border p-2.5 text-left transition hover:-translate-y-0.5 hover:shadow-md focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-lime-500 ${active ? "border-lime-400 bg-lime-50 ring-2 ring-lime-400" : "border-slate-200 bg-slate-50/70"}`}>
+                  <div className="mb-2 flex items-center justify-between"><span className="text-[11px] font-bold uppercase text-slate-500">{day.label}</span><span className={`grid h-8 w-8 place-items-center rounded-xl text-sm font-bold ${active || isToday ? "bg-lime-400 text-slate-950" : "bg-white text-slate-700"}`}>{day.dayNumber}</span></div>
+                  {w ? <div className={`min-h-[130px] rounded-xl border p-2 ${tone}`}><span className="mb-1 inline-block max-w-full truncate rounded-full bg-white/80 px-2 py-1 text-[9px] font-bold text-slate-600">{w.activity_type || "Allenamento"}</span><span className="block line-clamp-2 text-sm font-bold leading-tight text-slate-900">{w.title}</span><div className="mt-2 space-y-1">{w.blocks.slice(0, 3).map((b, bi) => <div key={bi} className="text-[10px] leading-snug text-slate-600"><span className="font-semibold text-slate-800">{b.type}</span><span className="mt-0.5 block line-clamp-2">{htmlToLines(b.description).slice(0, 2).join(" · ") || "Apri per i dettagli"}</span></div>)}</div>{w.blocks.length > 3 && <span className="mt-1 block text-[10px] font-semibold text-slate-500">+{w.blocks.length - 3} sezioni</span>}</div> : <div className="flex min-h-[130px] flex-col items-center justify-center rounded-xl border border-dashed border-slate-300 bg-white text-slate-400"><span className="text-2xl">+</span><span className="text-[10px] font-semibold">Aggiungi sessione</span>{clipboard && <span className="mt-1 text-[9px] text-lime-700">Incolla sessione</span>}</div>}
+                </button>;
+              })}
+            </div>
+          </section>
+          {(() => { const day = days.find((d) => d.iso === selectedDate) || days[0]; const w = workouts[day.iso]; return <aside id="group-day-details" className={`rounded-3xl border border-slate-200 bg-white p-4 shadow-sm sm:p-5 ${detailsOpen ? "" : "hidden xl:block"}`}><div className="mb-4 flex items-start justify-between border-b border-slate-100 pb-4"><div><p className="text-xs font-bold uppercase tracking-wide text-slate-500">{day.label}</p><h2 className="text-2xl font-bold text-slate-900">{day.dayNumber} / {day.month}</h2></div><button type="button" onClick={() => setEditingDate(day.iso)} className="rounded-xl bg-lime-400 px-3 py-2 text-sm font-bold text-slate-950">{w ? "Modifica" : "+ Sessione"}</button></div>
+            {w ? <><div className="mb-4 flex items-center gap-3"><div className="grid h-12 w-12 place-items-center rounded-2xl bg-violet-100 text-xl">✣</div><div className="min-w-0 flex-1"><h3 className="truncate text-xl font-bold">{w.title}</h3><p className="text-sm text-slate-500">{w.activity_type || "Allenamento di gruppo"}</p></div><button type="button" onClick={() => copySessionToClipboard(w)} title="Copia sessione" aria-label="Copia sessione" className="rounded-xl border border-slate-200 p-2"><IconCopy className="h-4 w-4" /></button><button type="button" onClick={() => deleteDay(day)} title="Elimina sessione" aria-label="Elimina sessione" className="rounded-xl border border-slate-200 p-2 text-red-600"><IconTrash className="h-4 w-4" /></button></div><div className="space-y-2.5">{w.blocks.map((b, bi) => { const note = b.type === "Nota per l'atleta"; const colors = note ? "border-amber-300 bg-amber-50" : ["border-violet-300 bg-violet-50", "border-sky-300 bg-sky-50", "border-emerald-300 bg-emerald-50"][bi % 3]; return <section key={bi} className={`rounded-2xl border-l-4 p-3.5 ${colors}`}><h4 className="font-bold">{b.type}</h4><div className="mt-1 space-y-0.5 text-sm leading-5 text-slate-700">{htmlToLines(b.description).map((line, li) => <p key={li}>{line}</p>)}</div>{b.timer && <p className="mt-2 text-xs font-semibold text-slate-500">Timer configurato</p>}</section>; })}</div><div className="mt-3 flex flex-wrap gap-2"><Link href={`/trainer/tabellone/${day.iso}?g=${w.id}`} className="rounded-xl border border-slate-200 px-3 py-2 text-xs font-semibold text-slate-600">🏆 Tabellone</Link></div></> : <div className="flex min-h-64 flex-col items-center justify-center rounded-2xl border border-dashed border-slate-300 bg-slate-50 p-5 text-center"><span className="mb-2 grid h-12 w-12 place-items-center rounded-2xl bg-lime-100 text-2xl text-lime-700">+</span><h3 className="font-bold">Nessuna sessione</h3><p className="mt-1 text-sm text-slate-500">Aggiungi un allenamento di gruppo per questo giorno.</p><button type="button" onClick={() => setEditingDate(day.iso)} className="mt-4 rounded-xl bg-lime-400 px-4 py-2.5 text-sm font-bold">Crea allenamento</button></div>}</aside>; })()}
         </div>
       )}
 
       {editingDate && (
         <WorkoutEditorPanel
           date={editingDate}
+          contextLabel={`Programmazione gruppo · ${groupName}`}
           initial={
             workouts[editingDate]
               ? {

@@ -127,6 +127,8 @@ export default function WeekCalendar({
   const [libraryTab, setLibraryTab] = useState<"programmi" | "templates">("programmi");
   const [dayMenuOpen, setDayMenuOpen] = useState<string | null>(null);
   const [resultsDate, setResultsDate] = useState<string | null>(null);
+  const [selectedDate, setSelectedDate] = useState<string>(() => initialDate || toISODate(new Date()));
+  const [detailsOpen, setDetailsOpen] = useState(true);
   const [clipboard, setClipboard] = useState<{
     title: string;
     blocks: Block[];
@@ -473,6 +475,7 @@ export default function WeekCalendar({
 
   function goToday() {
     setWeekStart(startOfWeek(new Date()));
+    setSelectedDate(todayIso);
   }
 
   function openNewSession() {
@@ -799,144 +802,33 @@ export default function WeekCalendar({
         <div className="bg-green-50 text-green-800 text-xs rounded-xl px-4 py-2.5 mb-3">✓ {banner}</div>
       )}
 
-      {loading ? (
-        <p className="text-gray-400 text-sm">Caricamento…</p>
-      ) : (
-        <div className="rounded-xl overflow-hidden">
-          <div className="hidden sm:grid sm:grid-cols-4 lg:grid-cols-7 bg-[#E9E8E1]">
-            {days.map((day, i) => (
-              <div
-                key={day.iso}
-                className={`px-3 py-2.5 text-sm font-semibold text-gray-800 ${
-                  i < 6 ? "sm:border-r border-gray-300/60" : ""
-                }`}
-              >
-                {day.label} {day.dayNumber}/{day.month}
-              </div>
-            ))}
-          </div>
-          <div className="grid grid-cols-1 sm:grid-cols-4 lg:grid-cols-7 border border-t-0 border-gray-200">
-            {days.map((day, i) => {
-              const a = assignments[day.iso];
-              const isToday = day.iso === todayIso;
-              return (
-                <div
-                  key={day.iso}
-                  className={`px-3 py-3 min-h-[180px] ${i < 6 ? "sm:border-r border-gray-200" : ""} ${
-                    isToday ? "bg-brand/10" : ""
-                  }`}
-                >
-                  <p className="font-semibold text-sm mb-2 sm:hidden">{day.label} {day.dayNumber}/{day.month}</p>
-                  {a ? (
-                    <div>
-                      {a.activity_type && (
-                        <span className="inline-block bg-brand/30 text-brand-dark text-[10px] font-semibold px-2 py-1 rounded mb-2">
-                          {a.activity_type}
-                        </span>
-                      )}
-                      <p className="font-semibold text-sm mb-1">{a.title}</p>
-                      <div className="space-y-2">
-                        {a.blocks.map((b, bi) => {
-                          const isNote = b.type === "Nota per l'atleta";
-                          const scores = getBlockScores(b);
-                          return (
-                            <div key={bi} className={isNote ? "bg-amber-50 rounded px-2 py-1.5" : ""}>
-                              <p
-                                className={`text-xs font-medium ${
-                                  isNote ? "text-amber-800" : "text-gray-700"
-                                }`}
-                              >
-                                {b.type}
-                              </p>
-                              {htmlToLines(b.description).map((line, li) => (
-                                <p
-                                  key={li}
-                                  className={`text-xs ${isNote ? "text-amber-700" : "text-gray-500"}`}
-                                >
-                                  {line}
-                                </p>
-                              ))}
-                            </div>
-                          );
-                        })}
-                      </div>
-                      {(a.completed || Object.keys(a.client_scores || {}).length > 0) && (
-                        <button
-                          type="button"
-                          onClick={() => setResultsDate(day.iso)}
-                          className="mt-2 w-full text-left rounded-lg bg-green-50 hover:bg-green-100 border border-green-200 px-2 py-1.5"
-                        >
-                          <span className="text-green-700 text-xs font-semibold block">
-                            {a.completed ? "✓ Completato" : "Risultati inseriti"}
-                            {a.fatigue ? ` · fatica ${a.fatigue}/10` : ""}
-                          </span>
-                          <span className="text-green-600 text-[11px] block">Vedi risultati →</span>
-                        </button>
-                      )}
-                      <div className="relative mt-2">
-                        <button
-                          className="text-gray-400 hover:text-gray-700 text-lg leading-none px-1"
-                          onClick={() => setDayMenuOpen(dayMenuOpen === day.iso ? null : day.iso)}
-                        >
-                          ⋯
-                        </button>
-                        {dayMenuOpen === day.iso && (
-                          <div className="absolute z-20 bottom-full mb-1 w-48 bg-white rounded-xl shadow-lg border border-gray-100 overflow-hidden text-left">
-                            <button
-                              onClick={() => {
-                                setEditingDate(day.iso);
-                                setDayMenuOpen(null);
-                              }}
-                              className="w-full flex items-center gap-2 text-left px-3 py-2.5 text-xs hover:bg-gray-50 border-b border-gray-100"
-                            >
-                              <IconEdit className="w-3.5 h-3.5 text-gray-500" />
-                              Modifica
-                            </button>
-                            <Link
-                              href={`/trainer/tabellone/${day.iso}?cliente=${clientId}`}
-                              className="w-full flex items-center gap-2 text-left px-3 py-2.5 text-xs hover:bg-gray-50 border-b border-gray-100"
-                            >
-                              🏆 Tabellone
-                            </Link>
-                            <button
-                              onClick={() => copySessionToClipboard(a)}
-                              className="w-full flex items-center gap-2 text-left px-3 py-2.5 text-xs hover:bg-gray-50 border-b border-gray-100"
-                            >
-                              <IconCopy className="w-3.5 h-3.5 text-gray-500" />
-                              Copia sessione
-                            </button>
-                            <button
-                              onClick={() => deleteDay(day)}
-                              className="w-full flex items-center gap-2 text-left px-3 py-2.5 text-xs text-red-600 hover:bg-red-50"
-                            >
-                              <IconTrash className="w-3.5 h-3.5" />
-                              Elimina scheda
-                            </button>
-                          </div>
-                        )}
-                      </div>
-                    </div>
-                  ) : (
-                    <button
-                      className="w-full h-24 flex flex-col items-center justify-center text-gray-300 hover:text-gray-500"
-                      onClick={() => setEditingDate(day.iso)}
-                    >
-                      <span className="text-2xl">+</span>
-                      {clipboard && (
-                        <span className="text-[10px] text-brand-dark font-medium mt-1">Incolla sessione</span>
-                      )}
-                    </button>
-                  )}
-                </div>
-              );
-            })}
-          </div>
+      {loading ? <p className="text-gray-400 text-sm">Caricamento…</p> : (
+        <div className="grid gap-4 xl:grid-cols-[minmax(0,1fr)_330px]">
+          <section className="min-w-0 rounded-3xl border border-slate-200 bg-white p-3 shadow-sm sm:p-4">
+            <div className="mb-3 flex flex-wrap items-center justify-between gap-2 px-1">
+              <div><p className="text-xs font-bold uppercase tracking-wide text-lime-700">Settimana cliente</p><h2 className="text-lg font-bold text-slate-900">Allenamenti di {clientName}</h2></div>
+                <div className="flex items-center gap-2"><button type="button" aria-label="Settimana precedente" onClick={() => { const next = addDays(weekStart, -7); setWeekStart(next); setSelectedDate(getWeekDays(next)[0].iso); setDetailsOpen(true); }} className="grid h-9 w-9 place-items-center rounded-xl border border-slate-200">←</button><span className="min-w-[115px] text-center text-sm font-semibold text-slate-700">{days[0].dayNumber}/{days[0].month} – {days[6].dayNumber}/{days[6].month}</span><button type="button" aria-label="Settimana successiva" onClick={() => { const next = addDays(weekStart, 7); setWeekStart(next); setSelectedDate(getWeekDays(next)[0].iso); setDetailsOpen(true); }} className="grid h-9 w-9 place-items-center rounded-xl border border-slate-200">→</button><button type="button" aria-expanded={detailsOpen} aria-controls="client-day-details" onClick={() => setDetailsOpen((open) => !open)} className="rounded-xl border border-slate-200 px-3 py-2 text-xs font-semibold text-slate-700 xl:hidden">{detailsOpen ? "Nascondi dettagli" : "Dettagli giorno"}</button></div>
+            </div>
+            <div className="grid grid-cols-2 gap-2 sm:grid-cols-4 lg:grid-cols-7">
+              {days.map((day, i) => {
+                const a = assignments[day.iso]; const active = selectedDate === day.iso; const isToday = day.iso === todayIso;
+                const tone = ["border-sky-200 bg-sky-50", "border-violet-200 bg-violet-50", "border-amber-200 bg-amber-50", "border-emerald-200 bg-emerald-50"][i % 4];
+                return <button key={day.iso} type="button" aria-pressed={active} onClick={() => { setSelectedDate(day.iso); setDetailsOpen(true); }} className={`min-h-[180px] rounded-2xl border p-2.5 text-left transition hover:-translate-y-0.5 hover:shadow-md focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-lime-500 ${active ? "border-lime-400 bg-lime-50 ring-2 ring-lime-400" : "border-slate-200 bg-slate-50/70"}`}>
+                  <div className="mb-2 flex items-center justify-between"><span className="text-[11px] font-bold uppercase text-slate-500">{day.label}</span><span className={`grid h-8 w-8 place-items-center rounded-xl text-sm font-bold ${active || isToday ? "bg-lime-400 text-slate-950" : "bg-white text-slate-700"}`}>{day.dayNumber}</span></div>
+                  {a ? <div className={`min-h-[145px] rounded-xl border p-2 ${tone}`}><span className="mb-1 inline-block max-w-full truncate rounded-full bg-white/80 px-2 py-1 text-[9px] font-bold text-slate-600">{a.activity_type || "Allenamento"}</span><span className="block line-clamp-2 text-sm font-bold leading-tight text-slate-900">{a.title}</span><div className="mt-2 space-y-1">{a.blocks.slice(0, 3).map((b, bi) => <div key={bi} className="text-[10px] leading-snug text-slate-600"><span className="font-semibold text-slate-800">{b.type}</span><span className="mt-0.5 block line-clamp-2">{htmlToLines(b.description).slice(0, 2).join(" · ") || "Apri per i dettagli"}</span></div>)}</div>{a.blocks.length > 3 && <span className="mt-1 block text-[10px] font-semibold text-slate-500">+{a.blocks.length - 3} sezioni</span>}{(a.completed || Object.keys(a.client_scores || {}).length > 0) && <span className="mt-2 block text-[10px] font-bold text-emerald-700">✓ Risultati inseriti</span>}</div> : <div className="flex min-h-[145px] flex-col items-center justify-center rounded-xl border border-dashed border-slate-300 bg-white text-slate-400"><span className="text-2xl">+</span><span className="text-[10px] font-semibold">Aggiungi sessione</span>{clipboard && <span className="mt-1 text-[9px] text-lime-700">Incolla sessione</span>}</div>}
+                </button>;
+              })}
+            </div>
+          </section>
+          {(() => { const day = days.find((d) => d.iso === selectedDate) || days[0]; const a = assignments[day.iso]; return <aside id="client-day-details" className={`rounded-3xl border border-slate-200 bg-white p-4 shadow-sm sm:p-5 ${detailsOpen ? "" : "hidden xl:block"}`}><div className="mb-4 flex items-start justify-between border-b border-slate-100 pb-4"><div><p className="text-xs font-bold uppercase tracking-wide text-slate-500">{day.label}</p><h2 className="text-2xl font-bold text-slate-900">{day.dayNumber} {day.month}</h2></div><button type="button" onClick={() => setEditingDate(day.iso)} className="rounded-xl bg-lime-400 px-3 py-2 text-sm font-bold text-slate-950">{a ? "Modifica" : "+ Sessione"}</button></div>
+            {a ? <><div className="mb-4 flex items-center gap-3"><div className="grid h-12 w-12 place-items-center rounded-2xl bg-violet-100 text-xl">✣</div><div className="min-w-0 flex-1"><h3 className="truncate text-xl font-bold">{a.title}</h3><p className="text-sm text-slate-500">{a.activity_type || "Allenamento"}</p></div><button type="button" onClick={() => copySessionToClipboard(a)} title="Copia sessione" className="rounded-xl border border-slate-200 p-2"><IconCopy className="h-4 w-4" /></button><button type="button" onClick={() => deleteDay(day)} title="Elimina sessione" className="rounded-xl border border-slate-200 p-2 text-red-600"><IconTrash className="h-4 w-4" /></button></div><div className="space-y-2.5">{a.blocks.map((b, bi) => { const note = b.type === "Nota per l'atleta"; const colors = note ? "border-amber-300 bg-amber-50" : ["border-violet-300 bg-violet-50", "border-sky-300 bg-sky-50", "border-emerald-300 bg-emerald-50"][bi % 3]; return <section key={bi} className={`rounded-2xl border-l-4 p-3.5 ${colors}`}><h4 className="font-bold">{b.type}</h4><div className="mt-1 space-y-0.5 text-sm leading-5 text-slate-700">{htmlToLines(b.description).map((line, li) => <p key={li}>{line}</p>)}</div>{b.timer && <p className="mt-2 text-xs font-semibold text-slate-500">Timer configurato</p>}</section>; })}</div>{(a.completed || Object.keys(a.client_scores || {}).length > 0) && <button type="button" onClick={() => setResultsDate(day.iso)} className="mt-3 w-full rounded-xl border border-emerald-200 bg-emerald-50 px-3 py-2 text-left text-sm font-semibold text-emerald-800">✓ {a.completed ? "Allenamento completato" : "Risultati inseriti"}{a.fatigue ? ` · fatica ${a.fatigue}/10` : ""} · Vedi risultati →</button>}<div className="mt-3 flex flex-wrap gap-2"><Link href={`/trainer/tabellone/${day.iso}?cliente=${clientId}`} className="rounded-xl border border-slate-200 px-3 py-2 text-xs font-semibold text-slate-600">🏆 Tabellone</Link><button type="button" onClick={() => setDayMenuOpen(dayMenuOpen === day.iso ? null : day.iso)} className="rounded-xl border border-slate-200 px-3 py-2 text-xs font-semibold text-slate-600">Altre azioni ⋯</button>{dayMenuOpen === day.iso && <button type="button" onClick={() => { copySessionToClipboard(a); setDayMenuOpen(null); }} className="rounded-xl border border-slate-200 px-3 py-2 text-xs font-semibold">Copia sessione</button>}</div></> : <div className="flex min-h-64 flex-col items-center justify-center rounded-2xl border border-dashed border-slate-300 bg-slate-50 p-5 text-center"><span className="mb-2 grid h-12 w-12 place-items-center rounded-2xl bg-lime-100 text-2xl text-lime-700">+</span><h3 className="font-bold">Nessuna sessione</h3><p className="mt-1 text-sm text-slate-500">Aggiungi l’allenamento di {clientName} per questo giorno.</p><button type="button" onClick={() => setEditingDate(day.iso)} className="mt-4 rounded-xl bg-lime-400 px-4 py-2.5 text-sm font-bold">Crea allenamento</button></div>}</aside>; })()}
         </div>
       )}
 
       {editingDate && (
         <WorkoutEditorPanel
           date={editingDate}
+          contextLabel={`Scheda cliente · ${clientName}`}
           initial={
             assignments[editingDate]
               ? {
