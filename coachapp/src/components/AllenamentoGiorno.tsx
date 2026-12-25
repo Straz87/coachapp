@@ -512,7 +512,7 @@ export default function AllenamentoGiorno({
       fetch("/api/notifications/workout-completed", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ clientProfileId: profileId, workoutTitle: vm.title }),
+        body: JSON.stringify({ kind: vm.source.kind, workoutId: vm.source.kind === "individual" ? vm.source.assignmentId : vm.source.groupWorkoutId }),
       }).catch(() => {});
     }
   }
