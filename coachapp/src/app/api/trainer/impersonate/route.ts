@@ -5,12 +5,16 @@ import { requireTrainer } from "@/lib/auth";
 // Permette al trainer di entrare nell'account cliente di prova con un
 // click, per controllare l'app come la vede un cliente reale, senza fare
 // logout/login a mano ogni volta. L'email di destinazione e' fissa e decisa
-// qui, lato server: non arriva mai dal client, quindi non c'e' modo di
-// usare questa rotta per entrare in un account diverso da quello di test.
-const TEST_CLIENT_EMAIL = "straz1987@gmail.com";
-
+// dalla variabile d'ambiente IMPERSONATE_TEST_CLIENT_EMAIL (lato server): non
+// arriva mai dal client, quindi non c'e' modo di usare questa rotta per
+// entrare in un account diverso da quello di test. Se la variabile non e'
+// impostata la funzione e' disattivata (nessuna email personale nel codice).
 export async function POST() {
   const { profile: trainer } = await requireTrainer();
+  const TEST_CLIENT_EMAIL = (process.env.IMPERSONATE_TEST_CLIENT_EMAIL || "").trim().toLowerCase();
+  if (!TEST_CLIENT_EMAIL) {
+    return NextResponse.json({ error: "Account di prova non configurato." }, { status: 404 });
+  }
   const admin = createAdminClient();
 
   const { data: testProfile } = await admin
