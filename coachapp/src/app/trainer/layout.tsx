@@ -1,24 +1,30 @@
 import { requireTrainer } from "@/lib/auth";
-import SideNav from "@/components/SideNav";
-
-const NAV_ITEMS = [
-  { href: "/trainer", label: "Clienti", icon: "♙", section: "GESTIONE" },
-  { href: "/trainer/gruppi", label: "Gruppi", icon: "♧", section: "GESTIONE" },
-  { href: "/trainer/programmi", label: "Programmi", icon: "▤", section: "ALLENAMENTO" },
-  { href: "/trainer/calendario", label: "Calendario", icon: "▦", section: "ALLENAMENTO" },
-  { href: "/trainer/programmazione", label: "Programmazione", icon: "▱", section: "ALLENAMENTO" },
-  { href: "/trainer/vetrina", label: "Vetrina", icon: "◫", section: "BUSINESS" },
-  { href: "/trainer/finanza", label: "Finanza", icon: "$", section: "BUSINESS" },
-  { href: "/trainer/chat", label: "Messaggi", icon: "✉", section: "COMUNICAZIONE" },
-];
+import TrainerShell from "@/components/TrainerShell";
 
 export default async function TrainerLayout({ children }: { children: React.ReactNode }) {
-const { profile } = await requireTrainer();
+  const { supabase, profile } = await requireTrainer();
 
-return (
-<div className="flex min-h-screen flex-col md:flex-row">
-<SideNav items={NAV_ITEMS} fullName={profile.full_name} trainerId={profile.id} isTrainer />
-<main className="min-w-0 flex-1 px-4 pb-24 pt-5 md:px-7 md:py-8 xl:px-10">{children}</main>
-</div>
-);
+  // Messaggi non letti: dato reale (stesso criterio della chat).
+  const { count: unread } = await supabase
+    .from("messages")
+    .select("id", { count: "exact", head: true })
+    .eq("receiver_id", profile.id)
+    .is("read_at", null);
+
+  // Sidebar organizzata per aree. Nessuna voce "Gruppi": i gruppi si gestiscono da Clienti e da Programmazione.
+  const items = [
+    { href: "/trainer", label: "Dashboard", icon: "⌂", iconKey: "dashboard", section: "GESTIONE" },
+    { href: "/trainer/clienti", label: "Clienti", icon: "♙", iconKey: "clienti", section: "GESTIONE" },
+    { href: "/trainer/agenda", label: "Agenda", icon: "▦", iconKey: "calendario", section: "GESTIONE" },
+    { href: "/trainer/programmazione", label: "Programmazione", icon: "▱", iconKey: "programmazione", section: "ALLENAMENTO" },
+    { href: "/trainer/vetrina", label: "Vetrina", icon: "◫", iconKey: "vetrina", section: "BUSINESS" },
+    { href: "/trainer/finanza", label: "Finanza", icon: "$", iconKey: "finanza", section: "BUSINESS" },
+    { href: "/trainer/chat", label: "Messaggi", icon: "✉", iconKey: "messaggi", badge: unread || 0, section: "COMUNICAZIONE" },
+  ];
+
+  return (
+    <TrainerShell items={items} fullName={profile.full_name} trainerId={profile.id}>
+      {children}
+    </TrainerShell>
+  );
 }
