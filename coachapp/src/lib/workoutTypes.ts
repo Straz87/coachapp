@@ -9,13 +9,21 @@ export const BLOCK_TYPES = [
   "WOD",
   "Bodybuilding",
   "Mobility",
+  // Categorie multidisciplinari Hybridmethod
+  "Strength",
+  "Weightlifting",
+  "Powerlifting",
+  "Ginnastica",
+  "Endurance",
+  "Metcon",
+  "Cooldown",
   "Altro",
   "Nota per l'atleta",
 ];
 
 // Tipo di attività principale della giornata (facoltativo, mostrato come
 // etichetta nel calendario e nell'editor).
-export const ACTIVITY_TYPES = ["Palestra", "Metcon", "Sollevamento pesi"];
+export const ACTIVITY_TYPES = ["Palestra", "Metcon", "Sollevamento pesi", "Powerlifting", "Ginnastica", "Endurance", "Multidominio"];
 
 export const SCORE_TYPES = [
   { value: "peso", label: "Peso (kg)" },
@@ -37,14 +45,28 @@ export const AGGREGATION_TYPES = [
   { value: "media", label: "Media" },
 ];
 
-export const TIMER_TYPES = ["AMRAP", "EMOM", "TABATA", "FOR_TIME"];
+export const TIMER_TYPES = ["AMRAP", "EMOM", "E2MOM", "TABATA", "INTERVAL", "FOR_TIME"];
 
 export const TIMER_LABELS: Record<string, string> = {
   AMRAP: "AMRAP",
   EMOM: "EMOM",
+  E2MOM: "E2MOM",
   TABATA: "Tabata",
+  INTERVAL: "Interval Method",
   FOR_TIME: "For Time",
 };
+
+// E2MOM = EMOM con giro da 2 minuti; INTERVAL = lavoro/recupero/round liberi (stesso motore del Tabata).
+// Le funzioni sotto evitano di spargere i confronti sui nomi dei tipi nei componenti.
+export function isEmomLike(type: string): boolean {
+  return type === "EMOM" || type === "E2MOM";
+}
+export function isIntervalLike(type: string): boolean {
+  return type === "TABATA" || type === "INTERVAL";
+}
+export function isMultiSetTimer(type: string): boolean {
+  return type === "AMRAP" || isEmomLike(type) || isIntervalLike(type);
+}
 
 export function scoreLabel(value: string): string {
   return SCORE_TYPES.find((s) => s.value === value)?.label || value;
@@ -128,6 +150,11 @@ export function formatClock(totalSeconds: number): string {
 }
 
 export type Block = {
+  // Identificatore STABILE del blocco (assegnato alla creazione o al primo salvataggio dopo il rilascio).
+  // Le registrazioni per esercizio usano questo id invece della posizione: riordinare/eliminare blocchi non le sposta.
+  id?: string;
+  // Posizione che il blocco aveva quando e' stato numerato: serve solo a leggere i log salvati con la vecchia chiave posizionale.
+  legacyIndex?: number;
   type: string;
   description: string; // HTML (grassetto, corsivo, liste, link)
   rpe: number | null;
@@ -145,7 +172,28 @@ export type Block = {
   // nel grafico di progressione settimanale. Non è un massimale/1RM: è solo
   // la serie storica dei pesi di lavoro inseriti dal cliente nelle schede.
   exerciseName: string | null;
+  // Dati strutturati opzionali (nessuna migrazione: vivono nel JSON del blocco).
+  // `description` resta sempre la versione testuale letta da atleta, timer e punteggi.
+  meta?: BlockMeta;
 };
+
+export type BlockMeta = {
+  duration?: string; // minuti, es. "12"
+  focus?: string; // es. "Squat pattern"
+  intensity?: string; // "Bassa" | "Media" | "Alta" | "Massimale"
+  exercises?: import("@/lib/exerciseModel").ExerciseRow[];
+};
+
+let blockIdCounter = 0;
+export function newBlockId(): string {
+  blockIdCounter += 1;
+  return `b-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 7)}${blockIdCounter.toString(36)}`;
+}
+
+// Assegna un id ai blocchi che non lo hanno (dati esistenti). Non cambia mai un id gia' presente. Puro: non modifica l'input.
+export function ensureBlockIds<T extends { id?: string; legacyIndex?: number }>(blocks: T[] | null | undefined): T[] {
+  return (blocks || []).map((b, i) => (b.id ? b : { ...b, id: newBlockId(), legacyIndex: i }));
+}
 
 export function emptyBlock(): Block {
   return {
