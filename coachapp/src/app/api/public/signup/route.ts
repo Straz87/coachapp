@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { getStripe } from "@/lib/stripe";
 import { sendPushToProfile } from "@/lib/push";
+import { checkAndRecordSignup, clientIp, validateSignupInput } from "@/lib/signupGuard";
 
 // POST /api/public/signup
 // Endpoint pubblico (nessuna sessione utente): un follower che clicca il
@@ -33,7 +34,13 @@ export async function POST(request: Request) {
     return NextResponse.json({ error: "La password deve avere almeno 6 caratteri" }, { status: 400 });
   }
 
+  // Anti-abuso: input rigorosi, campo trappola, limite di tentativi (IP, email, link). Nessun servizio esterno.
+  const v = validateSignupInput({ trainerId, fullName, email, password, website: body?.website });
+  if (!v.ok) return NextResponse.json({ error: v.error }, { status: 400 });
+  if (v.honeypot) return NextResponse.json({ error: "Richiesta non valida" }, { status: 400 });
   const admin = createAdminClient();
+  const gate = await checkAndRecordSignup({ ip: clientIp(request.headers), email, trainerId, db: admin as any });
+  if (!gate.allowed) return NextResponse.json({ error: "Troppi tentativi. Riprova tra un'ora." }, { status: 429, headers: { "Retry-After": String(gate.retryAfterSec) } });
 
   let price: number | null = null;
   let trialDays = 0;
