@@ -1,5 +1,7 @@
 "use client";
 
+import Link from "next/link";
+
 import { useEffect, useState } from "react";
 import { createClient } from "@/lib/supabase/client";
 import OneShotOfferFields from "@/components/OneShotOfferFields";
@@ -66,7 +68,29 @@ export default function GroupManager({
   }
 
   async function deleteGroup(groupId: string) {
-    if (!confirm("Eliminare questo gruppo? Verranno rimossi anche gli allenamenti di gruppo collegati.")) return;
+    // Eliminare il gruppo cancellerebbe a cascata le sedute di gruppo E i risultati individuali degli atleti.
+    // Se esiste anche una sola seduta con risultati, l'eliminazione e' bloccata (lo storico non si cancella).
+    const { data: sessions, error: sErr } = await supabase.from("group_workouts").select("id").eq("group_id", groupId);
+    if (sErr) {
+      alert("Non riesco a verificare lo storico del gruppo: per sicurezza non lo elimino.");
+      return;
+    }
+    const ids = (sessions || []).map((w: { id: string }) => w.id);
+    if (ids.length > 0) {
+      const { count, error: cErr } = await supabase
+        .from("group_workout_scores")
+        .select("id", { count: "exact", head: true })
+        .in("group_workout_id", ids);
+      if (cErr || (count ?? 0) > 0) {
+        alert(
+          cErr
+            ? "Non riesco a verificare i risultati degli atleti: per sicurezza non elimino il gruppo."
+            : "Questo gruppo ha uno storico di risultati degli atleti e non puo essere eliminato. Rimuovi i partecipanti o rinominalo: lo storico resta."
+        );
+        return;
+      }
+    }
+    if (!confirm("Eliminare questo gruppo? Verranno rimosse anche le sedute di gruppo collegate (senza risultati).")) return;
     await supabase.from("workout_groups").delete().eq("id", groupId);
     setGroups((g) => g.filter((x) => x.id !== groupId));
   }
@@ -111,33 +135,21 @@ export default function GroupManager({
         groups.map((group) => {
           const open = openGroup === group.id;
           return (
-            <div key={group.id} className="card">
-              <div className="flex items-center justify-between">
-                <button
-                  onClick={() => setOpenGroup(open ? null : group.id)}
-                  className="flex items-center gap-2 text-left flex-1"
-                >
-                  <span className="font-semibold">{group.name}</span>
-                  <span className="text-xs text-gray-400">
-                    {group.memberIds.length} {group.memberIds.length === 1 ? "membro" : "membri"}
+            <div key={group.id} className="card !p-4 transition hover:shadow-md">
+              <div className="flex flex-wrap items-center gap-3">
+                <span className="grid h-11 w-11 shrink-0 place-items-center rounded-xl bg-slate-900 text-lg font-black text-brand">{(group.name || "G").slice(0, 1).toUpperCase()}</span>
+                <button onClick={() => setOpenGroup(open ? null : group.id)} className="min-w-0 flex-1 text-left">
+                  <span className="block truncate text-lg font-extrabold">{group.name}</span>
+                  <span className="mt-1 flex flex-wrap items-center gap-1.5 text-xs">
+                    <span className="rounded-full bg-slate-100 px-2.5 py-0.5 font-semibold text-slate-600">{group.memberIds.length} {group.memberIds.length === 1 ? "membro" : "membri"}</span>
+                    {group.public && <span className="rounded-full bg-green-100 px-2.5 py-0.5 font-semibold text-green-700">Link attivo</span>}
+                    {group.showInVetrina && <span className="rounded-full bg-blue-100 px-2.5 py-0.5 font-semibold text-blue-700">In vetrina</span>}
                   </span>
-                  {group.public && (
-                    <span className="text-xs bg-green-100 text-green-700 rounded-full px-2 py-0.5 font-medium">
-                      Link attivo
-                    </span>
-                  )}
-                  {group.showInVetrina && (
-                    <span className="text-xs bg-blue-100 text-blue-700 rounded-full px-2 py-0.5 font-medium">
-                      In vetrina
-                    </span>
-                  )}
                 </button>
-                <button
-                  onClick={() => deleteGroup(group.id)}
-                  className="text-gray-400 hover:text-red-600 text-sm px-2"
-                >
-                  Elimina
-                </button>
+                <Link href={`/trainer/programmazione?ctx=gruppo&tab=calendario&id=${group.id}`} className="rounded-xl bg-brand px-3.5 py-2 text-sm font-extrabold text-brand-dark shadow-sm hover:brightness-95">Programma →</Link>
+                <Link href={`/trainer/analisi?ctx=gruppo&id=${group.id}`} className="rounded-xl border border-slate-200 px-3.5 py-2 text-sm font-semibold text-slate-700 hover:bg-slate-50">Analisi</Link>
+                <button onClick={() => setOpenGroup(open ? null : group.id)} className="rounded-xl border border-slate-200 px-3.5 py-2 text-sm font-semibold text-slate-700 hover:bg-slate-50">{open ? "Chiudi ▴" : "Gestisci ▾"}</button>
+                <button onClick={() => deleteGroup(group.id)} className="px-2 text-sm text-slate-400 hover:text-red-600">Elimina</button>
               </div>
 
               {open && (

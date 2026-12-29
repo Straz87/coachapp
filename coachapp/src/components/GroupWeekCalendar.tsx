@@ -4,8 +4,15 @@ import { useEffect, useState, useCallback } from "react";
 import Link from "next/link";
 import { createClient } from "@/lib/supabase/client";
 import { addDays, getWeekDays, startOfWeek, toISODate } from "@/lib/dates";
+import GroupDayInsights from "@/components/GroupDayInsights";
 import WorkoutEditorPanel, { WorkoutDraft } from "@/components/WorkoutEditorPanel";
+import SessionPanelBody from "@/components/SessionPanelBody";
+import CellSummary from "@/components/CellSummary";
+import { DOMAINS, domainFromActivity } from "@/lib/domains";
+import ProgramAssistantPanel, { type ApproveArgs } from "@/components/ProgramAssistantPanel";
+import { saveApprovedProgram, planProgramSave } from "@/lib/engine";
 import { Block, htmlToLines } from "@/lib/workoutTypes";
+import { ensureBlockIds } from "@/lib/workoutTypes";
 import {
   IconLibrary,
   IconEdit,
@@ -68,6 +75,8 @@ export default function GroupWeekCalendar({
     startOfWeek(initialDate ? new Date(`${initialDate}T00:00:00`) : new Date())
   );
   const [workouts, setWorkouts] = useState<Record<string, GroupWorkout>>({});
+  const [assistantOpen, setAssistantOpen] = useState(false);
+  const [assistantDraft, setAssistantDraft] = useState<{ date: string; draft: WorkoutDraft } | null>(null);
   const [loading, setLoading] = useState(true);
   const [editingDate, setEditingDate] = useState<string | null>(initialDate || null);
   const [selectedDate, setSelectedDate] = useState<string>(initialDate || toISODate(new Date()));
@@ -140,9 +149,74 @@ export default function GroupWeekCalendar({
     loadMemberCount();
   }, [loadMemberCount]);
 
+  // Approvazione esplicita del trainer: struttura condivisa, risultati e carichi restano individuali.
+  async function approveProgram(args: ApproveArgs) {
+    const todayIso = new Intl.DateTimeFormat("en-CA", { timeZone: "Europe/Rome", year: "numeric", month: "2-digit", day: "2-digit" }).format(new Date());
+    const result = await saveApprovedProgram(supabase, { kind: "group", groupId, trainerId }, { ...args, todayIso });
+    if (result.saved > 0) {
+      // Porta il calendario sulla prima seduta salvata: altrimenti le nuove sedute (di norma in settimane successive) sembrano non esserci.
+      const first = result.plan.toSave[0]?.date;
+      if (first) { setSelectedDate(first); setWeekStart(startOfWeek(new Date(`${first}T00:00:00`))); }
+      loadWeek();
+    }
+    return result;
+  }
+
+  // Controllo in sola lettura mostrato prima della conferma (stesse regole del salvataggio).
+  async function planProgram(args: ApproveArgs) {
+    const todayIso = new Intl.DateTimeFormat("en-CA", { timeZone: "Europe/Rome", year: "numeric", month: "2-digit", day: "2-digit" }).format(new Date());
+    return planProgramSave(supabase, { kind: "group", groupId, trainerId }, { ...args, todayIso });
+  }
+
+  function openAssistantDraft(date: string, draft: WorkoutDraft) {
+    if (workouts[date] && !window.confirm("Questa data ha già una seduta di gruppo. Vuoi sostituirla con la proposta nell’editor?")) return;
+    setSelectedDate(date);
+    setWeekStart(startOfWeek(new Date(`${date}T00:00:00`)));
+    setAssistantDraft({ date, draft });
+    setAssistantOpen(false);
+    setEditingDate(date);
+  }
+
   function flashBanner(text: string) {
     setBanner(text);
     setTimeout(() => setBanner(null), 4000);
+  }
+
+  // --- Tutela dei risultati individuali -------------------------------------------------
+  // La seduta di gruppo e' unica, ma ogni atleta ha la propria riga in group_workout_scores
+  // (collegata con ON DELETE CASCADE): eliminare la seduta cancellerebbe i risultati di tutti.
+  // Per questo le eliminazioni e le sovrascritture sono bloccate quando esistono risultati.
+  // Ritorna null se non e' stato possibile verificarlo (in quel caso si resta prudenti).
+  async function resultsByWorkout(workoutIds: string[]): Promise<Record<string, number> | null> {
+    if (workoutIds.length === 0) return {};
+    const { data, error } = await supabase
+      .from("group_workout_scores")
+      .select("group_workout_id, client_scores, completed")
+      .in("group_workout_id", workoutIds);
+    if (error) return null;
+    const out: Record<string, number> = {};
+    (data || []).forEach((r: any) => {
+      const hasScores = r.client_scores && Object.keys(r.client_scores).length > 0;
+      if (r.completed || hasScores) out[r.group_workout_id] = (out[r.group_workout_id] || 0) + 1;
+    });
+    return out;
+  }
+
+  // Registro delle modifiche alla programmazione comune (tabella group_workout_revisions,
+  // migrazione 032). Se la tabella non e' ancora stata creata l'errore viene ignorato:
+  // la modifica procede comunque, ma non resta traccia.
+  async function logRevision(action: "update" | "delete" | "overwrite", prev: GroupWorkout, next?: { title: string; blocks: Block[] }) {
+    await supabase.from("group_workout_revisions").insert({
+      group_id: groupId,
+      group_workout_id: prev.id,
+      trainer_id: trainerId,
+      date: prev.date,
+      action,
+      previous_title: prev.title,
+      previous_blocks: prev.blocks,
+      new_title: next?.title ?? null,
+      new_blocks: next?.blocks ?? null,
+    });
   }
 
   async function handleSave(draft: WorkoutDraft) {
@@ -152,9 +226,22 @@ export default function GroupWeekCalendar({
     const existing = workouts[editingDate];
 
     if (existing) {
+      const res = await resultsByWorkout([existing.id]);
+      const n = res ? res[existing.id] || 0 : 0;
+      if (n > 0) {
+        const ok = window.confirm(
+          `${n} atleti hanno gia registrato risultati su questa seduta. La modifica si applica a tutto il gruppo e i risultati restano salvati, ` +
+            `ma sono collegati ai blocchi per posizione: se riordini o elimini blocchi potrebbero risultare accanto al blocco sbagliato. Salvare?`
+        );
+        if (!ok) {
+          setSaving(false);
+          return;
+        }
+      }
+      await logRevision("update", existing, { title: draft.title, blocks: ensureBlockIds(draft.blocks) });
       await supabase
         .from("group_workouts")
-        .update({ title: draft.title, blocks: draft.blocks, activity_type: draft.activityType ?? null })
+        .update({ title: draft.title, blocks: ensureBlockIds(draft.blocks), activity_type: draft.activityType ?? null })
         .eq("id", existing.id);
     } else {
       await supabase.from("group_workouts").insert({
@@ -162,13 +249,14 @@ export default function GroupWeekCalendar({
         trainer_id: trainerId,
         date: editingDate,
         title: draft.title,
-        blocks: draft.blocks,
+        blocks: ensureBlockIds(draft.blocks),
         activity_type: draft.activityType ?? null,
       });
     }
 
     setSaving(false);
     setEditingDate(null);
+    setAssistantDraft(null);
     loadWeek();
   }
 
@@ -176,9 +264,20 @@ export default function GroupWeekCalendar({
     if (!editingDate) return;
     const existing = workouts[editingDate];
     if (existing) {
+      const res = await resultsByWorkout([existing.id]);
+      if (res === null || (res[existing.id] || 0) > 0) {
+        alert(
+          res === null
+            ? "Non riesco a verificare se ci sono risultati degli atleti: per sicurezza la seduta non viene eliminata."
+            : `Questa seduta non puo essere eliminata: ${res[existing.id]} atleti hanno gia registrato risultati e andrebbero persi. Modificala invece di eliminarla.`
+        );
+        return;
+      }
+      await logRevision("delete", existing);
       await supabase.from("group_workouts").delete().eq("id", existing.id);
     }
     setEditingDate(null);
+    setAssistantDraft(null);
     loadWeek();
   }
 
@@ -191,8 +290,19 @@ export default function GroupWeekCalendar({
   async function deleteDay(day: DayInfo) {
     const w = workouts[day.iso];
     if (!w) return;
+    const res = await resultsByWorkout([w.id]);
+    if (res === null || (res[w.id] || 0) > 0) {
+      alert(
+        res === null
+          ? "Non riesco a verificare se ci sono risultati degli atleti: per sicurezza la seduta non viene eliminata."
+          : `Questa seduta non puo essere eliminata: ${res[w.id]} atleti hanno gia registrato risultati e andrebbero persi. Modificala invece di eliminarla.`
+      );
+      setDayMenuOpen(null);
+      return;
+    }
     const ok = window.confirm(`Eliminare la scheda del ${day.dayNumber}/${day.month}?`);
     if (!ok) return;
+    await logRevision("delete", w);
     await supabase.from("group_workouts").delete().eq("id", w.id);
     setDayMenuOpen(null);
     loadWeek();
@@ -231,6 +341,19 @@ export default function GroupWeekCalendar({
       return;
     }
 
+    // I giorni di destinazione con risultati degli atleti non vengono sovrascritti.
+    const targetIds = pairs.filter((p) => p.willOverwrite).map((p) => workouts[p.targetIso].id);
+    const withResults = await resultsByWorkout(targetIds);
+    if (withResults === null) {
+      alert("Non riesco a verificare i risultati degli atleti: per sicurezza non sovrascrivo nulla.");
+      return;
+    }
+    const protectedIso = new Set(pairs.filter((p) => p.willOverwrite && (withResults[workouts[p.targetIso].id] || 0) > 0).map((p) => p.targetIso));
+    if (protectedIso.size > 0) {
+      for (let i = pairs.length - 1; i >= 0; i--) if (protectedIso.has(pairs[i].targetIso)) pairs.splice(i, 1);
+      alert(`${protectedIso.size} giorni hanno gia risultati degli atleti e non vengono sovrascritti.`);
+      if (pairs.length === 0) return;
+    }
     const overwriteCount = pairs.filter((p) => p.willOverwrite).length;
     const ok = window.confirm(
       `Copiare ${pairs.length} giorni sulla settimana visualizzata?` +
@@ -240,6 +363,9 @@ export default function GroupWeekCalendar({
     );
     if (!ok) return;
 
+    for (const p of pairs) {
+      if (p.willOverwrite) await logRevision("overwrite", workouts[p.targetIso], { title: p.source.title, blocks: p.source.blocks });
+    }
     const rows = pairs.map((p) => ({
       group_id: groupId,
       trainer_id: trainerId,
@@ -315,7 +441,22 @@ export default function GroupWeekCalendar({
       })
       .filter((r): r is NonNullable<typeof r> => r !== null);
 
-    await supabase.from("group_workouts").upsert(rows, { onConflict: "group_id,date" });
+    // I giorni con risultati degli atleti non vengono sovrascritti; gli altri vengono tracciati.
+    const existingIds = rows.filter((r) => workouts[r.date]).map((r) => workouts[r.date].id);
+    const withResults = await resultsByWorkout(existingIds);
+    if (withResults === null) {
+      alert("Non riesco a verificare i risultati degli atleti: per sicurezza non sovrascrivo nulla.");
+      return;
+    }
+    const toWrite = rows.filter((r) => !(workouts[r.date] && (withResults[workouts[r.date].id] || 0) > 0));
+    const skipped = rows.length - toWrite.length;
+    if (skipped > 0) alert(`${skipped} giorni hanno gia risultati degli atleti e non vengono sovrascritti.`);
+    for (const r of toWrite) {
+      if (workouts[r.date]) await logRevision("overwrite", workouts[r.date], { title: r.title, blocks: r.blocks });
+    }
+    if (toWrite.length === 0) return;
+
+    await supabase.from("group_workouts").upsert(toWrite, { onConflict: "group_id,date" });
     setOpenMenu(null);
     flashBanner(`Modello "${tpl.name}" applicato a questa settimana.`);
     loadWeek();
@@ -514,10 +655,11 @@ export default function GroupWeekCalendar({
       {loading ? (
         <p className="text-gray-400 text-sm">Caricamento…</p>
       ) : (
-        <div className="grid gap-4 xl:grid-cols-[minmax(0,1fr)_330px]">
+        <div className="grid gap-4 2xl:grid-cols-[minmax(0,1fr)_380px]">
           <section className="min-w-0 rounded-3xl border border-slate-200 bg-white p-3 shadow-sm sm:p-4">
             <div className="mb-3 flex flex-wrap items-center justify-between gap-2 px-1">
               <div><p className="text-xs font-bold uppercase tracking-wide text-lime-700">Settimana gruppo</p><h2 className="text-lg font-bold text-slate-900">Allenamenti di {groupName}</h2></div>
+              <button type="button" onClick={() => setAssistantOpen(true)} className="rounded-xl bg-lime-400 px-3 py-2 text-xs font-bold text-slate-950 shadow-sm hover:bg-lime-300">✦ Assistente programmazione</button>
               <button type="button" aria-expanded={detailsOpen} aria-controls="group-day-details" onClick={() => setDetailsOpen((open) => !open)} className="rounded-xl border border-slate-200 px-3 py-2 text-xs font-semibold text-slate-700 xl:hidden">{detailsOpen ? "Nascondi dettagli" : "Dettagli giorno"}</button>
             </div>
             <div className="grid grid-cols-2 gap-2 sm:grid-cols-4 lg:grid-cols-7">
@@ -525,25 +667,33 @@ export default function GroupWeekCalendar({
                 const w = workouts[day.iso];
                 const active = selectedDate === day.iso;
                 const isToday = day.iso === todayIso;
-                const tone = ["border-sky-200 bg-sky-50", "border-violet-200 bg-violet-50", "border-amber-200 bg-amber-50", "border-emerald-200 bg-emerald-50"][i % 4];
+                const tone = w ? DOMAINS[domainFromActivity(w.activity_type)].light : "border-slate-200 bg-white";
                 return <button key={day.iso} type="button" aria-pressed={active} onClick={() => { setSelectedDate(day.iso); setDetailsOpen(true); }} className={`min-h-[180px] rounded-2xl border p-2.5 text-left transition hover:-translate-y-0.5 hover:shadow-md focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-lime-500 ${active ? "border-lime-400 bg-lime-50 ring-2 ring-lime-400" : "border-slate-200 bg-slate-50/70"}`}>
                   <div className="mb-2 flex items-center justify-between"><span className="text-[11px] font-bold uppercase text-slate-500">{day.label}</span><span className={`grid h-8 w-8 place-items-center rounded-xl text-sm font-bold ${active || isToday ? "bg-lime-400 text-slate-950" : "bg-white text-slate-700"}`}>{day.dayNumber}</span></div>
-                  {w ? <div className={`min-h-[130px] rounded-xl border p-2 ${tone}`}><span className="mb-1 inline-block max-w-full truncate rounded-full bg-white/80 px-2 py-1 text-[9px] font-bold text-slate-600">{w.activity_type || "Allenamento"}</span><span className="block line-clamp-2 text-sm font-bold leading-tight text-slate-900">{w.title}</span><div className="mt-2 space-y-1">{w.blocks.slice(0, 3).map((b, bi) => <div key={bi} className="text-[10px] leading-snug text-slate-600"><span className="font-semibold text-slate-800">{b.type}</span><span className="mt-0.5 block line-clamp-2">{htmlToLines(b.description).slice(0, 2).join(" · ") || "Apri per i dettagli"}</span></div>)}</div>{w.blocks.length > 3 && <span className="mt-1 block text-[10px] font-semibold text-slate-500">+{w.blocks.length - 3} sezioni</span>}</div> : <div className="flex min-h-[130px] flex-col items-center justify-center rounded-xl border border-dashed border-slate-300 bg-white text-slate-400"><span className="text-2xl">+</span><span className="text-[10px] font-semibold">Aggiungi sessione</span>{clipboard && <span className="mt-1 text-[9px] text-lime-700">Incolla sessione</span>}</div>}
+                  {w ? <div className={`min-h-[130px] rounded-xl border p-2 ${tone}`}><span className="mb-1 inline-block max-w-full truncate rounded-full bg-white/80 px-2 py-1 text-[9px] font-bold text-slate-600">{w.activity_type || "Allenamento"}</span><span className="block line-clamp-2 text-sm font-bold leading-tight text-slate-900">{w.title}</span><CellSummary blocks={w.blocks} /></div> : <div className="flex min-h-[130px] flex-col items-center justify-center rounded-xl border border-dashed border-slate-300 bg-white text-slate-400"><span className="text-2xl">+</span><span className="text-[10px] font-semibold">Aggiungi sessione</span>{clipboard && <span className="mt-1 text-[9px] text-lime-700">Incolla sessione</span>}</div>}
                 </button>;
               })}
             </div>
           </section>
-          {(() => { const day = days.find((d) => d.iso === selectedDate) || days[0]; const w = workouts[day.iso]; return <aside id="group-day-details" className={`rounded-3xl border border-slate-200 bg-white p-4 shadow-sm sm:p-5 ${detailsOpen ? "" : "hidden xl:block"}`}><div className="mb-4 flex items-start justify-between border-b border-slate-100 pb-4"><div><p className="text-xs font-bold uppercase tracking-wide text-slate-500">{day.label}</p><h2 className="text-2xl font-bold text-slate-900">{day.dayNumber} / {day.month}</h2></div><button type="button" onClick={() => setEditingDate(day.iso)} className="rounded-xl bg-lime-400 px-3 py-2 text-sm font-bold text-slate-950">{w ? "Modifica" : "+ Sessione"}</button></div>
-            {w ? <><div className="mb-4 flex items-center gap-3"><div className="grid h-12 w-12 place-items-center rounded-2xl bg-violet-100 text-xl">✣</div><div className="min-w-0 flex-1"><h3 className="truncate text-xl font-bold">{w.title}</h3><p className="text-sm text-slate-500">{w.activity_type || "Allenamento di gruppo"}</p></div><button type="button" onClick={() => copySessionToClipboard(w)} title="Copia sessione" aria-label="Copia sessione" className="rounded-xl border border-slate-200 p-2"><IconCopy className="h-4 w-4" /></button><button type="button" onClick={() => deleteDay(day)} title="Elimina sessione" aria-label="Elimina sessione" className="rounded-xl border border-slate-200 p-2 text-red-600"><IconTrash className="h-4 w-4" /></button></div><div className="space-y-2.5">{w.blocks.map((b, bi) => { const note = b.type === "Nota per l'atleta"; const colors = note ? "border-amber-300 bg-amber-50" : ["border-violet-300 bg-violet-50", "border-sky-300 bg-sky-50", "border-emerald-300 bg-emerald-50"][bi % 3]; return <section key={bi} className={`rounded-2xl border-l-4 p-3.5 ${colors}`}><h4 className="font-bold">{b.type}</h4><div className="mt-1 space-y-0.5 text-sm leading-5 text-slate-700">{htmlToLines(b.description).map((line, li) => <p key={li}>{line}</p>)}</div>{b.timer && <p className="mt-2 text-xs font-semibold text-slate-500">Timer configurato</p>}</section>; })}</div><div className="mt-3 flex flex-wrap gap-2"><Link href={`/trainer/tabellone/${day.iso}?g=${w.id}`} className="rounded-xl border border-slate-200 px-3 py-2 text-xs font-semibold text-slate-600">🏆 Tabellone</Link></div></> : <div className="flex min-h-64 flex-col items-center justify-center rounded-2xl border border-dashed border-slate-300 bg-slate-50 p-5 text-center"><span className="mb-2 grid h-12 w-12 place-items-center rounded-2xl bg-lime-100 text-2xl text-lime-700">+</span><h3 className="font-bold">Nessuna sessione</h3><p className="mt-1 text-sm text-slate-500">Aggiungi un allenamento di gruppo per questo giorno.</p><button type="button" onClick={() => setEditingDate(day.iso)} className="mt-4 rounded-xl bg-lime-400 px-4 py-2.5 text-sm font-bold">Crea allenamento</button></div>}</aside>; })()}
+          {(() => { const day = days.find((d) => d.iso === selectedDate) || days[0]; const w = workouts[day.iso]; return <aside id="group-day-details" className={`rounded-3xl border border-slate-200 bg-white p-4 shadow-sm sm:p-5 ${detailsOpen ? "" : "hidden xl:block"}`}><div className="mb-4 flex items-start justify-between border-b border-slate-100 pb-4"><div><p className="text-xs font-bold uppercase tracking-wide text-slate-500">{day.label}</p><h2 className="text-2xl font-bold text-slate-900">{day.dayNumber}/{day.month}</h2></div><button type="button" onClick={() => setEditingDate(day.iso)} className="rounded-xl bg-lime-400 px-3 py-2 text-sm font-bold text-slate-950">{w ? "Modifica" : "+ Sessione"}</button></div>
+            {w ? <><div className="mb-4 flex items-center gap-3"><div className="grid h-12 w-12 place-items-center rounded-2xl bg-violet-100 text-xl">✣</div><div className="min-w-0 flex-1"><h3 className="truncate text-xl font-bold">{w.title}</h3><p className="text-sm text-slate-500">{w.activity_type || "Allenamento di gruppo"}</p></div><button type="button" onClick={() => copySessionToClipboard(w)} title="Copia sessione" aria-label="Copia sessione" className="rounded-xl border border-slate-200 p-2"><IconCopy className="h-4 w-4" /></button><button type="button" onClick={() => deleteDay(day)} title="Elimina sessione" aria-label="Elimina sessione" className="rounded-xl border border-slate-200 p-2 text-red-600"><IconTrash className="h-4 w-4" /></button></div><SessionPanelBody title={w.title} activity={w.activity_type} blocks={w.blocks} /><div className="mt-3 flex flex-wrap gap-2"><Link href={`/trainer/tabellone/${day.iso}?g=${w.id}`} className="rounded-xl border border-slate-200 px-3 py-2 text-xs font-semibold text-slate-600">🏆 Tabellone</Link></div></> : <div className="flex min-h-64 flex-col items-center justify-center rounded-2xl border border-dashed border-slate-300 bg-slate-50 p-5 text-center"><span className="mb-2 grid h-12 w-12 place-items-center rounded-2xl bg-lime-100 text-2xl text-lime-700">+</span><h3 className="font-bold">Nessuna sessione</h3><p className="mt-1 text-sm text-slate-500">Aggiungi un allenamento di gruppo per questo giorno.</p><button type="button" onClick={() => setEditingDate(day.iso)} className="mt-4 rounded-xl bg-lime-400 px-4 py-2.5 text-sm font-bold">Crea allenamento</button></div>}</aside>; })()}
         </div>
       )}
+
+      <GroupDayInsights
+        key={`${groupId}-${selectedDate}-${workouts[selectedDate]?.id ?? "none"}`}
+        groupId={groupId}
+        workout={workouts[selectedDate] ? { id: workouts[selectedDate].id, date: selectedDate, title: workouts[selectedDate].title, blocks: workouts[selectedDate].blocks } : undefined}
+      />
 
       {editingDate && (
         <WorkoutEditorPanel
           date={editingDate}
           contextLabel={`Programmazione gruppo · ${groupName}`}
           initial={
-            workouts[editingDate]
+            assistantDraft?.date === editingDate
+              ? assistantDraft.draft
+              : workouts[editingDate]
               ? {
                   title: workouts[editingDate].title,
                   blocks: workouts[editingDate].blocks,
@@ -553,12 +703,22 @@ export default function GroupWeekCalendar({
               ? { title: clipboard.title, blocks: clipboard.blocks, activityType: clipboard.activityType }
               : { title: "", blocks: [], activityType: null }
           }
-          onCancel={() => setEditingDate(null)}
+          onCancel={() => { setEditingDate(null); setAssistantDraft(null); }}
           onSave={handleSave}
           onDelete={workouts[editingDate] ? handleDelete : undefined}
           saving={saving}
         />
       )}
+
+      {assistantOpen && <ProgramAssistantPanel
+        groupId={groupId}
+        trainerId={trainerId}
+        clientName={groupName}
+        onClose={() => setAssistantOpen(false)}
+        onChoose={openAssistantDraft}
+        onApprove={approveProgram}
+        onPlan={planProgram}
+      />}
 
       {showTemplatePrompt && (
         <div className="fixed inset-0 bg-black/40 flex items-center justify-center z-[60] p-4">

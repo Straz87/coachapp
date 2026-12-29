@@ -22,7 +22,12 @@ import {
   blockNoteKey,
   readBlockNote,
 } from "@/lib/workoutTypes";
+import { resolveExerciseLoad, resolveDescriptionLoads } from "@/lib/loadCalc";
+import type { ExerciseRow } from "@/lib/exerciseModel";
 import WorkoutTimer from "@/components/WorkoutTimer";
+import ExerciseLogPanel from "@/components/ExerciseLogPanel";
+import SessionFeedbackBox from "@/components/SessionFeedbackBox";
+import { blockRef, forGroup, withExerciseLog, withSessionFeedback, type BlockRef, type ExerciseLog, type SessionFeedback } from "@/lib/exerciseLog";
 import DayStrip from "@/components/DayStrip";
 import { latestByExercise } from "@/lib/benchmarks";
 import { unlockAudioContext } from "@/lib/audio";
@@ -426,22 +431,39 @@ export default function AllenamentoGiorno({
     if (rest > 0) startRest(rest, `Serie ${setIdx + 1} fatta`);
   }
 
-  function computeMaxLines(description: string) {
+  // Carichi in kg calcolati sul massimale PERSONALE dell'atleta che sta guardando la scheda
+  // (anche quando la prescrizione e' condivisa con il gruppo). Prima le righe strutturate
+  // (esercizio + %), poi, in mancanza, le righe di testo libero con una percentuale.
+  function computeMaxLines(b: { description: string; meta?: { exercises?: ExerciseRow[] } }) {
     if (maxes.length === 0) return [];
-    const lines = htmlToLines(description);
-    const results: { exerciseName: string; pct: number; kg: number }[] = [];
-    for (const line of lines) {
-      const pctMatch = line.match(/(\d+(?:[.,]\d+)?)\s*%/);
-      if (!pctMatch) continue;
-      const pct = Number(pctMatch[1].replace(",", "."));
-      const lower = line.toLowerCase();
-      const max = maxes.find((m) => lower.includes(m.exercise_name.toLowerCase()));
-      if (!max) continue;
-      const raw = (max.value_kg * pct) / 100;
-      const kg = Math.round(raw * 2) / 2;
-      results.push({ exerciseName: max.exercise_name, pct, kg });
+    const structured = (b.meta?.exercises || [])
+      .map((r) => resolveExerciseLoad(r, maxes))
+      .filter((x): x is NonNullable<typeof x> => x !== null);
+    if (structured.length > 0) return structured;
+    return resolveDescriptionLoads(htmlToLines(b.description), maxes);
+  }
+
+  // Test 1RM: l'atleta ha registrato un carico massimale nel blocco -> puo' salvarlo come nuovo
+  // massimale personale (nuova riga in client_maxes: lo storico dei massimali resta intatto).
+  const [savedTests, setSavedTests] = useState<Record<string, boolean>>({});
+  async function saveTestMax(key: string, exerciseName: string, kg: number) {
+    const { error } = await supabase.from("client_maxes").insert({ client_id: clientId, exercise_name: exerciseName, value_kg: kg });
+    if (error) {
+      setSaveError("Non sono riuscito a salvare il massimale: " + error.message);
+      return;
     }
-    return results;
+    setSavedTests((prev) => ({ ...prev, [key]: true }));
+    setMaxes((prev) => [...prev, { exercise_name: exerciseName, value_kg: kg, recorded_at: new Date().toISOString() }]);
+  }
+
+  function testMaxCandidates(b: { meta?: { exercises?: ExerciseRow[] } }, blockIndex: number) {
+    const rows = (b.meta?.exercises || []).filter((r) => r.scheme === "test1rm" && r.name.trim());
+    if (rows.length === 0) return [];
+    const entry = readClientScoreEntry(vm?.clientScores, blockIndex, 0);
+    const nums = (entry?.values || []).map((v) => Number(String(v).replace(",", "."))).filter((n) => Number.isFinite(n) && n > 0);
+    if (nums.length === 0) return [];
+    const best = Math.max(...nums);
+    return rows.map((r) => ({ key: `${blockIndex}:${r.id}`, name: r.name.trim(), kg: best }));
   }
 
   function isBlockOpen(index: number) {
@@ -638,6 +660,38 @@ export default function AllenamentoGiorno({
         { onConflict: "group_workout_id,client_id" }
       );
     }
+  }
+
+  // Registrazione per esercizio (serie, carichi, tempi, RPE): stessa colonna client_scores, chiave "x{blocco}:{id}".
+  // Lancia in caso di errore del database, cosi' il pannello mostra "riprova" invece di far credere che sia salvato.
+  // Scrittura comune di client_scores (individuale: workout_assignments; gruppo: group_workout_scores). Solo colonne gia' consentite all'atleta.
+  async function writeScores(nextScores: ClientScores) {
+    if (!vm) return;
+    let error: { message: string } | null = null;
+    if (vm.source.kind === "individual") {
+      ({ error } = await supabase.from("workout_assignments").update({ client_scores: nextScores }).eq("id", vm.source.assignmentId));
+    } else {
+      ({ error } = await supabase.from("group_workout_scores").upsert(
+        { group_workout_id: vm.source.groupWorkoutId, client_id: clientId, client_scores: nextScores, completed: vm.completed },
+        { onConflict: "group_workout_id,client_id" }
+      ));
+    }
+    if (error) throw new Error(error.message);
+    setVm({ ...vm, clientScores: nextScores });
+  }
+
+  async function persistSessionFeedback(fb: SessionFeedback | null) {
+    if (!vm) return;
+    // Gruppo: i compagni leggono i punteggi del gruppo, quindi il testo libero non viene salvato (solo l'umore).
+    const safe = vm.source.kind === "group" ? forGroup.feedback(fb) : fb;
+    await writeScores(withSessionFeedback(vm.clientScores as unknown as Record<string, unknown>, safe) as unknown as ClientScores);
+  }
+
+  async function persistExerciseLog(blockIndex: BlockRef, exerciseId: string, rawLog: ExerciseLog | null) {
+    if (!vm) return;
+    // Gruppo: la nota per esercizio non viene salvata (privacy verso i compagni di gruppo).
+    const log = vm.source.kind === "group" ? forGroup.exerciseLog(rawLog) : rawLog;
+    await writeScores(withExerciseLog(vm.clientScores as unknown as Record<string, unknown>, blockIndex, exerciseId, log) as unknown as ClientScores);
   }
 
   function startEditNote(blockIndex: number) {
@@ -881,7 +935,7 @@ export default function AllenamentoGiorno({
                           dangerouslySetInnerHTML={{ __html: b.description }}
                         />
 
-                        {computeMaxLines(b.description).map((m, mi) =>
+                        {computeMaxLines(b).map((m, mi) =>
                           h(
                             "div",
                             {
@@ -893,12 +947,27 @@ export default function AllenamentoGiorno({
                               "span",
                               { className: "text-sm text-gray-700" },
                               m.exerciseName + " " + m.pct + "%: ",
-                              h("span", { className: "font-semibold" }, m.kg + " kg")
+                              h("span", { className: "font-semibold" }, m.kg + " kg"),
+                              h("span", { className: "text-xs text-gray-400" }, " (sul tuo 1RM di " + m.maxKg + " kg)")
                             )
                           )
                         )}
 
-                        {computeMaxLines(b.description).length === 0 &&
+                        {testMaxCandidates(b, i).map((t) => (
+                          <div key={t.key} className="flex items-center gap-2 bg-amber-50 border border-amber-200 rounded-xl px-3 py-2 text-sm text-gray-700">
+                            <span>🏁</span>
+                            <span className="flex-1">Test 1RM {t.name}: {t.kg} kg</span>
+                            {savedTests[t.key] ? (
+                              <span className="text-xs font-semibold text-green-700">Salvato nei massimali</span>
+                            ) : (
+                              <button type="button" onClick={() => saveTestMax(t.key, t.name, t.kg)} className="rounded-lg bg-brand px-3 py-1 text-xs font-semibold text-brand-dark">
+                                Salva come nuovo 1RM
+                              </button>
+                            )}
+                          </div>
+                        ))}
+
+                        {computeMaxLines(b).length === 0 &&
                           htmlToLines(b.description).some((l) => /\d+(?:[.,]\d+)?\s*%/.test(l)) && (
                             <Link
                               href="/cliente/massimali"
@@ -1145,6 +1214,15 @@ export default function AllenamentoGiorno({
                           );
                         })}
 
+                        <ExerciseLogPanel
+                          exercises={(b.meta?.exercises || []) as ExerciseRow[]}
+                          blockIndex={blockRef(b, i)}
+                          scores={vm.clientScores as unknown as Record<string, unknown>}
+                          maxes={maxes}
+                          onSave={(exerciseId, log) => persistExerciseLog(blockRef(b, i), exerciseId, log)}
+                          hideNote={vm.source.kind === "group"}
+                        />
+
                         <div className="pt-2 border-t border-gray-100">
                           {isEditingNote ? (
                             <div className="space-y-2">
@@ -1253,6 +1331,10 @@ export default function AllenamentoGiorno({
             ))}
           </div>
         </div>
+      )}
+
+      {vm && vm.completed && (
+        <SessionFeedbackBox scores={vm.clientScores as unknown as Record<string, unknown>} isGroup={vm.source.kind === "group"} onSave={persistSessionFeedback} />
       )}
 
       {vm && (

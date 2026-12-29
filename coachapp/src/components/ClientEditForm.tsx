@@ -14,17 +14,6 @@ type Props = {
     internal_note: string | null;
     payment_managed_by_stripe?: boolean;
     last_payment_at?: string | null;
-    induction_onboarded?: boolean;
-    induction_goal?: string | null;
-    induction_experience?: string | null;
-    induction_days_per_week?: number | null;
-    induction_limitations?: string | null;
-    induction_notes?: string | null;
-    induction_sex?: string | null;
-    induction_birth_date?: string | null;
-    induction_height_cm?: number | null;
-    induction_weight_kg?: number | null;
-    induction_sports_background?: string | null;
   };
 };
 
@@ -203,9 +192,20 @@ async function handleUpdateSubscriptionPrice() {
         price: form.price ? Number(form.price) : null,
         expiry_date: form.expiry_date || null,
         billing_note: form.billing_note || null,
-        internal_note: form.internal_note || null,
       })
       .eq("id", clientId);
+
+    // La nota privata sta in una tabella separata, visibile solo al trainer.
+    const noteRes = await supabase
+      .from("client_private_notes")
+      .upsert(
+        { client_id: clientId, internal_note: form.internal_note || null, updated_at: new Date().toISOString() },
+        { onConflict: "client_id" }
+      );
+    // Compatibilita': dove la tabella dedicata non esiste ancora, si usa la vecchia colonna.
+    if (noteRes.error) {
+      await supabase.from("clients").update({ internal_note: form.internal_note || null }).eq("id", clientId);
+    }
 
     setSaving(false);
     setSaved(true);
@@ -223,7 +223,7 @@ async function handleUpdateSubscriptionPrice() {
     try {
       const res = await fetch(`/api/trainer/clients/${clientId}`, { method: "DELETE" });
       if (res.ok) {
-        router.push("/trainer");
+        router.push("/trainer/clienti");
       } else {
         const data = await res.json().catch(() => ({}));
         alert(data.error || "Errore durante l'eliminazione");
@@ -298,29 +298,6 @@ async function handleUpdateSubscriptionPrice() {
           {saving ? "Salvataggio…" : "Salva"}
         </button>
         {saved && <span className="text-green-600 text-sm">Salvato ✓</span>}
-      </div>
-
-      <div className="pt-4 border-t border-gray-100 space-y-2">
-        <h3 className="font-semibold text-sm">Cosa vuole dal programma</h3>
-        {initial.induction_onboarded ? (
-          <div className="text-xs text-gray-600 space-y-1">
-            {initial.induction_goal && <p><span className="text-gray-400">Obiettivo:</span> {initial.induction_goal}</p>}
-            {initial.induction_experience && <p><span className="text-gray-400">Esperienza:</span> {initial.induction_experience}</p>}
-            {initial.induction_days_per_week && <p><span className="text-gray-400">Giorni disponibili:</span> {initial.induction_days_per_week}</p>}
-            {initial.induction_limitations && <p><span className="text-gray-400">Limitazioni:</span> {initial.induction_limitations}</p>}
-            {initial.induction_notes && <p><span className="text-gray-400">Note:</span> {initial.induction_notes}</p>}
-            {initial.induction_sex && <p><span className="text-gray-400">Sesso:</span> {initial.induction_sex}</p>}
-            {initial.induction_birth_date && <p><span className="text-gray-400">Data di nascita:</span> {new Date(initial.induction_birth_date).toLocaleDateString("it-IT")}</p>}
-            {initial.induction_height_cm && <p><span className="text-gray-400">Altezza:</span> {initial.induction_height_cm} cm</p>}
-            {initial.induction_weight_kg && <p><span className="text-gray-400">Peso:</span> {initial.induction_weight_kg} kg</p>}
-            {initial.induction_sports_background && <p><span className="text-gray-400">Sport praticati:</span> {initial.induction_sports_background}</p>}
-            {!initial.induction_goal && !initial.induction_experience && !initial.induction_limitations && !initial.induction_notes && !initial.induction_sex && !initial.induction_birth_date && !initial.induction_height_cm && !initial.induction_weight_kg && !initial.induction_sports_background && (
-              <p className="text-gray-400">Ha saltato il questionario.</p>
-            )}
-          </div>
-        ) : (
-          <p className="text-xs text-gray-400">Non ha ancora risposto al questionario di benvenuto.</p>
-        )}
       </div>
 
       <div className="pt-4 border-t border-gray-100 space-y-3">

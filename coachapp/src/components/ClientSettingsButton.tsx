@@ -40,14 +40,22 @@ export default function ClientSettingsButton({
     setInitial(null);
     const { data, error: err } = await supabase
       .from("clients")
-      .select("status, price, expiry_date, billing_note, internal_note, payment_managed_by_stripe, last_payment_at, stripe_subscription_id")
+      .select("status, price, expiry_date, billing_note, payment_managed_by_stripe, last_payment_at, stripe_subscription_id, internal_note")
       .eq("id", clientId)
       .maybeSingle();
     if (err || !data) {
       setError("Non riesco a caricare le impostazioni");
       return;
     }
-    setInitial(data as Initial);
+    // Nota privata: tabella separata, leggibile solo dal trainer.
+    const { data: note, error: noteErr } = await supabase
+      .from("client_private_notes")
+      .select("internal_note")
+      .eq("client_id", clientId)
+      .maybeSingle();
+    // Se la tabella dedicata non esiste ancora, resta il valore della vecchia colonna.
+    const internal = noteErr ? (data as any).internal_note ?? null : note?.internal_note ?? null;
+    setInitial({ ...(data as any), internal_note: internal } as Initial);
   }
 
   const [approving, setApproving] = useState(false);

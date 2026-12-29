@@ -13,7 +13,8 @@ const GOALS = [
 
 const LEVELS = ["Principiante", "Intermedio", "Avanzato"];
 
-const DAYS_OPTIONS = [2, 3, 4, 5, 6];
+const DAYS_OPTIONS = [1, 2, 3, 4, 5, 6];
+const DURATION_OPTIONS = [30, 45, 60, 75, 90];
 const SEXES = [
   { value: "F", label: "Femmina" },
   { value: "M", label: "Maschio" },
@@ -31,6 +32,15 @@ export default function InductionPopup({ clientId, onDone, forceOpen }: { client
   const [goal, setGoal] = useState("");
   const [experience, setExperience] = useState("");
   const [daysPerWeek, setDaysPerWeek] = useState("");
+  const [sessionDuration, setSessionDuration] = useState("");
+  const [availabilityNotes, setAvailabilityNotes] = useState("");
+  const [secondaryGoals, setSecondaryGoals] = useState("");
+  const [equipment, setEquipment] = useState("");
+  const [preferences, setPreferences] = useState("");
+  const [dislikes, setDislikes] = useState("");
+  const [progressionNotes, setProgressionNotes] = useState("");
+  const [recoveryNotes, setRecoveryNotes] = useState("");
+  const [error, setError] = useState("");
   const [limitations, setLimitations] = useState("");
   const [notes, setNotes] = useState("");
   const [saving, setSaving] = useState(false);
@@ -73,28 +83,42 @@ export default function InductionPopup({ clientId, onDone, forceOpen }: { client
 
   async function handleSkip() {
     setSaving(true);
+    setError("");
     try {
-      await fetch("/api/cliente/induction", {
+      const response = await fetch("/api/cliente/induction", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ skip: true }),
       });
-    } catch (e) {}
-    setSaving(false);
-    setVisible(false);
-    onDone();
+      if (!response.ok) throw new Error("Non è stato possibile aggiornare lo stato del questionario.");
+      setVisible(false);
+      onDone();
+    } catch {
+      setError("Salvataggio non riuscito. Riprova.");
+    } finally {
+      setSaving(false);
+    }
   }
 
   async function handleSave() {
     setSaving(true);
+    setError("");
     try {
-      await fetch("/api/cliente/induction", {
+      const response = await fetch("/api/cliente/induction", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           goal,
           experience,
           daysPerWeek,
+          sessionDuration,
+          availabilityNotes,
+          secondaryGoals,
+          equipment,
+          preferences,
+          dislikes,
+          progressionNotes,
+          recoveryNotes,
           limitations,
           sex,
           birthDate,
@@ -108,10 +132,14 @@ export default function InductionPopup({ clientId, onDone, forceOpen }: { client
           health,
         }),
       });
-    } catch (e) {}
-    setSaving(false);
-    setVisible(false);
-    onDone();
+      if (!response.ok) throw new Error("Non è stato possibile salvare le risposte.");
+      setVisible(false);
+      onDone();
+    } catch {
+      setError("Salvataggio non riuscito. Riprova.");
+    } finally {
+      setSaving(false);
+    }
   }
 
   if (!visible) return null;
@@ -163,6 +191,7 @@ export default function InductionPopup({ clientId, onDone, forceOpen }: { client
           </div>
 
           <p className="text-xs font-semibold uppercase tracking-wide text-gray-400 pt-2">Salute</p>
+          <p className="-mt-3 text-xs text-gray-400">Facoltativo: indica solo ciò che è utile per svolgere l’allenamento in sicurezza. Per valutazioni mediche rivolgiti a un professionista sanitario.</p>
           <div>
             <label className="text-sm text-gray-600 block mb-1">Infortuni o limitazioni fisiche</label>
             <textarea className="input w-full" rows={2} placeholder="Es. dolore alla spalla destra, nessuno..." value={limitations} onChange={(e) => setLimitations(e.target.value)} />
@@ -194,15 +223,51 @@ export default function InductionPopup({ clientId, onDone, forceOpen }: { client
             </select>
           </div>
           <div>
+            <label className="text-sm text-gray-600 block mb-1">Quanto tempo hai per ogni allenamento?</label>
+            <select className="input w-full" value={sessionDuration} onChange={(e) => setSessionDuration(e.target.value)}>
+              <option value="">Seleziona...</option>
+              {DURATION_OPTIONS.map((minutes) => <option key={minutes} value={minutes}>{minutes} minuti</option>)}
+            </select>
+          </div>
+          <div>
+            <label className="text-sm text-gray-600 block mb-1">Giorni e orari preferiti</label>
+            <input type="text" className="input w-full" placeholder="Es. lunedì e giovedì dopo le 18" value={availabilityNotes} onChange={(e) => setAvailabilityNotes(e.target.value)} />
+          </div>
+          <div>
             <label className="text-sm text-gray-600 block mb-1">Sport praticati in passato</label>
             <input type="text" className="input w-full" placeholder="Es. calcio, nuoto, palestra..." value={sportsBackground} onChange={(e) => setSportsBackground(e.target.value)} />
           </div>
           <div>
+            <label className="text-sm text-gray-600 block mb-1">Obiettivi secondari (facoltativo)</label>
+            <input type="text" className="input w-full" placeholder="Es. migliorare la mobilità" value={secondaryGoals} onChange={(e) => setSecondaryGoals(e.target.value)} />
+          </div>
+          <div>
+            <label className="text-sm text-gray-600 block mb-1">Attrezzatura che hai a disposizione</label>
+            <textarea className="input w-full" rows={2} placeholder="Es. manubri, elastici, bilanciere; oppure nessuna" value={equipment} onChange={(e) => setEquipment(e.target.value)} />
+          </div>
+          <div>
+            <label className="text-sm text-gray-600 block mb-1">Attività o esercizi che preferisci</label>
+            <input type="text" className="input w-full" value={preferences} onChange={(e) => setPreferences(e.target.value)} />
+          </div>
+          <div>
+            <label className="text-sm text-gray-600 block mb-1">Attività o esercizi che preferisci evitare</label>
+            <input type="text" className="input w-full" value={dislikes} onChange={(e) => setDislikes(e.target.value)} />
+          </div>
+          <div>
+            <label className="text-sm text-gray-600 block mb-1">Come preferisci progredire?</label>
+            <input type="text" className="input w-full" placeholder="Es. aumentare gradualmente i carichi" value={progressionNotes} onChange={(e) => setProgressionNotes(e.target.value)} />
+          </div>
+          <div>
+            <label className="text-sm text-gray-600 block mb-1">Cosa aiuta il tuo recupero o va considerato nella programmazione?</label>
+            <input type="text" className="input w-full" placeholder="Facoltativo" value={recoveryNotes} onChange={(e) => setRecoveryNotes(e.target.value)} />
+          </div>
+          <div>
             <label className="text-sm text-gray-600 block mb-1">Altro che vorresti farci sapere</label>
-            <textarea className="input w-full" rows={2} placeholder="Preferenze, orari, attrezzatura a disposizione..." value={notes} onChange={(e) => setNotes(e.target.value)} />
+            <textarea className="input w-full" rows={2} placeholder="Altre informazioni utili al tuo trainer" value={notes} onChange={(e) => setNotes(e.target.value)} />
           </div>
         </div>
         <div className="p-5 pt-3 border-t border-gray-100 flex gap-2 shrink-0">
+          {error && <p role="alert" className="absolute bottom-20 left-5 right-5 rounded-lg bg-red-50 p-2 text-xs text-red-700">{error}</p>}
           <button onClick={handleSkip} disabled={saving} className="btn-secondary flex-1">{forceOpen ? "Chiudi" : "Piu tardi"}</button>
           <button onClick={handleSave} disabled={saving} className="btn-primary flex-1">{saving ? "Invio..." : "Invia al trainer"}</button>
         </div>
