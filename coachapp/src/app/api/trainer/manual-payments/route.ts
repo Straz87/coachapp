@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { requireTrainer } from "@/lib/auth";
+import { recordManualPayment } from "@/lib/paymentLedger";
 
 // POST /api/trainer/manual-payments  { clientId, amount, paidAt?, note?, months? }
 // Registra un pagamento ricevuto di persona (contanti, bonifico...). Entra nei
@@ -29,14 +30,9 @@ export async function POST(request: Request) {
     return NextResponse.json({ error: "Cliente non trovato" }, { status: 404 });
   }
 
-  const { error } = await admin.from("manual_payments").insert({
-    client_id: clientId,
-    trainer_id: profile.id,
-    amount,
-    paid_at: paidAt,
-    note,
-  });
-  if (error) return NextResponse.json({ error: error.message }, { status: 400 });
+  // Registro unico: scrive in `payments` (fonte manual) se la migrazione 033 c'e', altrimenti nel registro legacy. Mai in entrambi.
+  const rec = await recordManualPayment(admin, { trainer_id: profile.id, client_id: clientId, amount, paid_at: paidAt, note });
+  if (!rec.ok) return NextResponse.json({ error: rec.message }, { status: 400 });
 
   const upd: Record<string, any> = { last_payment_at: new Date(`${paidAt}T12:00:00`).toISOString() };
   if (months > 0) {
@@ -57,6 +53,9 @@ export async function DELETE(request: Request) {
   const id = new URL(request.url).searchParams.get("id");
   if (!id) return NextResponse.json({ error: "Id mancante" }, { status: 400 });
   const admin = createAdminClient();
+  // Registro unico: prima `payments` (annulla, non cancella: resta nello storico/audit), poi il legacy se non trovato.
+  const a = await admin.from("payments").update({ status: "cancelled", updated_at: new Date().toISOString() }).eq("id", id).eq("trainer_id", profile.id).eq("source", "manual").select("id");
+  if (!a.error && (a.data || []).length > 0) return NextResponse.json({ ok: true, mode: "cancelled" });
   const { error } = await admin.from("manual_payments").delete().eq("id", id).eq("trainer_id", profile.id);
   if (error) return NextResponse.json({ error: error.message }, { status: 400 });
   return NextResponse.json({ ok: true });
