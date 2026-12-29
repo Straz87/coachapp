@@ -3,11 +3,18 @@ import SideNav from "@/components/SideNav";
 import ReactivatePaymentButton from "@/components/ReactivatePaymentButton";
 
 const NAV_ITEMS = [
-  { href: "/cliente", label: "I miei allenamenti", icon: "🏋️" },
-  { href: "/cliente/progressi", label: "Progressi", icon: "📈" },
-  { href: "/cliente/dieta", label: "Piano alimentare", icon: "🥗" },
-  { href: "/cliente/chat", label: "Messaggi", icon: "💬" },
+  { href: "/cliente", label: "I miei allenamenti", icon: "🏋️", short: "Oggi" },
+  { href: "/cliente/calendario", label: "Calendario", icon: "📅", short: "Calendario" },
+  { href: "/cliente/storico", label: "Storico", icon: "🗂️", short: "Storico" },
+  { href: "/cliente/progressi", label: "Progressi", icon: "📈", short: "Progressi" },
+  { href: "/cliente/massimali", label: "Massimali", icon: "🏆", short: "Massimali" },
+  { href: "/cliente/valutazioni", label: "Test e valutazioni", icon: "📋", short: "Test" },
+  { href: "/cliente/dieta", label: "Piano alimentare", icon: "🥗", short: "Dieta" },
+  { href: "/cliente/chat", label: "Messaggi", icon: "💬", short: "Messaggi" },
 ];
+// Barra in basso su smartphone: le quattro azioni quotidiane; il resto sta sotto «Altro».
+const BAR_ITEMS = [NAV_ITEMS[0], NAV_ITEMS[1], NAV_ITEMS[2], NAV_ITEMS[7]];
+const MORE_ITEMS = [NAV_ITEMS[3], NAV_ITEMS[4], NAV_ITEMS[5], NAV_ITEMS[6]];
 
 // Stati che bloccano l'accesso all'app: il webhook Stripe li imposta in
 // automatico quando un pagamento fallisce (scaduto) o l'abbonamento viene
@@ -95,7 +102,7 @@ export default async function ClienteLayout({ children }: { children: React.Reac
 
   return (
     <div className="flex min-h-screen flex-col bg-transparent md:flex-row">
-      <SideNav items={NAV_ITEMS} fullName={profile.full_name} />
+      <SideNav items={NAV_ITEMS} barItems={BAR_ITEMS} moreItems={MORE_ITEMS} fullName={profile.full_name} />
       <main className="min-w-0 flex-1 px-4 pb-24 pt-5 md:px-7 md:py-8 xl:px-10">{children}</main>
     </div>
   );

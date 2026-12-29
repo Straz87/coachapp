@@ -2,6 +2,9 @@ import Link from "next/link";
 import { requireClientRole } from "@/lib/auth";
 import OggiCard from "@/components/OggiCard";
 import ClientProgramCard from "@/components/ClientProgramCard";
+import AthletePanel from "@/components/AthletePanel";
+import { loadAthleteHub } from "@/lib/athleteData";
+import { todayRome } from "@/lib/businessData";
 
 export default async function ClienteHome() {
   const { supabase, profile } = await requireClientRole();
@@ -27,6 +30,9 @@ export default async function ClienteHome() {
     .gt("expires_at", new Date().toISOString())
     .order("created_at", { ascending: false });
 
+  const today = todayRome();
+  const athlete = await loadAthleteHub(supabase, profile, today);
+
   return (
     <div className="mx-auto max-w-5xl space-y-4 pb-8">
       <header className="mb-5">
@@ -49,6 +55,8 @@ export default async function ClienteHome() {
       ))}
 
       <OggiCard clientId={client.id} programs={<ClientProgramCard clientId={client.id} />} />
+
+      {athlete && <AthletePanel data={athlete} today={today} />}
     </div>
   );
 }
