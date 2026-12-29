@@ -2,6 +2,7 @@ import Link from "next/link";
 import { requireClientRole } from "@/lib/auth";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { Block, ClientScores } from "@/lib/workoutTypes";
+import { loadGroupBoard } from "@/lib/groupPrivacy";
 import { buildLeaderboard, Leaderboard, ProfilesRef } from "@/components/Leaderboard";
 
 type Row = {
@@ -64,13 +65,11 @@ export default async function TabellonePage({
       );
     }
 
-    const { data: scoreRows } = await supabase
-      .from("group_workout_scores")
-      .select("client_id, client_scores, clients(profile_id, profiles(full_name))")
-      .eq("group_workout_id", searchParams.g);
+    // Privacy: i compagni vedono solo i punteggi (mai note o feedback altrui). Vedi lib/groupPrivacy.ts e migrazione 037.
+    const scoreRows = await loadGroupBoard(supabase as any, searchParams.g, client.id, profile.id);
 
     const groups = buildLeaderboard(
-      ((scoreRows as unknown as GroupRow[]) || []).map((r) => ({
+      (scoreRows as unknown as GroupRow[]).map((r) => ({
         blocks: (groupWorkout.blocks as Block[]) || [],
         clients: r.clients,
         client_scores: r.client_scores,
