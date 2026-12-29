@@ -1,5 +1,6 @@
 import { createServerClient, type CookieOptions } from "@supabase/ssr";
 import { NextResponse, type NextRequest } from "next/server";
+import { authGate, isTransientAuthError } from "@/lib/authGate";
 
 // Protegge le rotte: se non sei loggato vieni rimandato a /login.
 // Le rotte pubbliche (login, invito) restano accessibili. Le API route
@@ -32,16 +33,38 @@ export async function middleware(request: NextRequest) {
     }
   );
 
-  const {
-    data: { user },
-  } = await supabase.auth.getUser();
-
   const isPublic = PUBLIC_PATHS.some((p) => request.nextUrl.pathname.startsWith(p));
 
-  if (!user && !isPublic) {
+  // getUser() resta chiamato su TUTTE le rotte (rinnova i cookie di sessione, anche per le API), come prima.
+  let {
+    data: { user },
+    error,
+  } = await supabase.auth.getUser();
+
+  // Un errore di rete non prova che la sessione sia assente: un solo nuovo tentativo.
+  if (!user && !isPublic && isTransientAuthError(error)) {
+    await new Promise((r) => setTimeout(r, 300));
+    ({
+      data: { user },
+      error,
+    } = await supabase.auth.getUser());
+  }
+
+  const gate = authGate({ hasUser: !!user, error, isPublic });
+
+  if (gate === "login") {
     const url = request.nextUrl.clone();
     url.pathname = "/login";
     return NextResponse.redirect(url);
+  }
+
+  // Identita' non verificabile per un guasto temporaneo: fail-closed (la pagina protetta NON viene servita),
+  // ma senza buttare fuori l'utente: la sessione resta nei cookie e un nuovo caricamento funziona.
+  if (gate === "unavailable") {
+    return new NextResponse("Servizio di autenticazione temporaneamente non raggiungibile. Ricarica la pagina tra qualche secondo.", {
+      status: 503,
+      headers: { "Retry-After": "5", "Content-Type": "text/plain; charset=utf-8", "Cache-Control": "no-store" },
+    });
   }
 
   return response;
