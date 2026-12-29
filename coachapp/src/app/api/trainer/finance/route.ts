@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import { createClient } from "@/lib/supabase/server";
 import { getStripe } from "@/lib/stripe";
 import { createAdminClient } from "@/lib/supabase/admin";
+import { mergeLedger } from "@/lib/paymentLedger";
 
 async function requireTrainerContext() {
   const supabase = createClient();
@@ -92,34 +93,39 @@ export async function GET() {
     }
   }
 
-  // Pagamenti ricevuti di persona (tabella manual_payments): entrano nello
-  // storico e nei totali come pagamenti riusciti.
+  // Registro unico: righe `payments` (manuali e Stripe registrate dal webhook) + storico legacy `manual_payments`,
+  // senza doppi conteggi (vedi mergeLedger). Prima della migrazione 033 esiste solo il legacy.
   try {
     const admin = createAdminClient();
-    const { data: manual } = await admin
-      .from("manual_payments")
-      .select("id, client_id, amount, paid_at, note")
-      .eq("trainer_id", profile.id);
+    const [led, leg] = await Promise.all([
+      admin.from("payments").select("id, client_id, amount, paid_at, source, status, stripe_charge_id, legacy_manual_payment_id, note").eq("trainer_id", profile.id),
+      admin.from("manual_payments").select("id, client_id, amount, paid_at, note").eq("trainer_id", profile.id),
+    ]);
     const nameById = new Map(rows.map((c) => [c.id, c.profiles?.full_name || "Cliente"]));
-    for (const m of manual || []) {
-      if (!nameById.has(m.client_id)) continue;
+    const merged = mergeLedger({
+      stripeChargeIds: new Set(payments.map((p) => p.id as string)),
+      payments: led.error ? [] : ((led.data || []) as any[]),
+      legacy: leg.error ? [] : ((leg.data || []) as any[]),
+    });
+    for (const m of merged) {
+      if (!nameById.has(m.clientId)) continue;
       payments.push({
-        id: `manual_${m.id}`,
-        manualId: m.id,
-        manual: true,
-        clientId: m.client_id,
-        clientName: nameById.get(m.client_id),
-        amount: Number(m.amount),
+        id: m.id,
+        manualId: m.manualId,
+        manual: m.source === "manual",
+        clientId: m.clientId,
+        clientName: nameById.get(m.clientId),
+        amount: m.amount,
         currency: "eur",
-        created: new Date(`${m.paid_at}T12:00:00`).getTime(),
+        created: m.created,
         paid: true,
-        refunded: false,
-        amountRefunded: 0,
-        description: m.note ? `A mano - ${m.note}` : "A mano",
+        refunded: m.refunded,
+        amountRefunded: m.refunded ? m.amount : 0,
+        description: m.description,
       });
     }
   } catch (err) {
-    console.error("Errore lettura pagamenti a mano:", err);
+    console.error("Errore lettura registro pagamenti:", err);
   }
 
   // Totali per cliente: incassato netto (pagato meno rimborsi), numero di
