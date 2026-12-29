@@ -1,3 +1,4 @@
+import { checkAndRecordSignup, clientIp, validateSignupInput } from "@/lib/signupGuard";
 import { NextResponse } from "next/server";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { getStripe } from "@/lib/stripe";
@@ -28,7 +29,13 @@ export async function POST(request: Request) {
     return NextResponse.json({ error: "La password deve avere almeno 6 caratteri" }, { status: 400 });
   }
 
+  // Anti-abuso: stessi controlli dell'iscrizione pubblica (il token di invito e' verificato piu' sotto).
+  const v = validateSignupInput({ fullName, email, password, website: body?.website });
+  if (!v.ok) return NextResponse.json({ error: v.error }, { status: 400 });
+  if (v.honeypot) return NextResponse.json({ error: "Richiesta non valida" }, { status: 400 });
   const admin = createAdminClient();
+  const gate = await checkAndRecordSignup({ ip: clientIp(request.headers), email, trainerId: null, db: admin as any });
+  if (!gate.allowed) return NextResponse.json({ error: "Troppi tentativi. Riprova tra un'ora." }, { status: 429, headers: { "Retry-After": String(gate.retryAfterSec) } });
 
   const { data: invite } = await admin
     .from("client_invites")
