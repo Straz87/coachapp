@@ -113,7 +113,7 @@ export default function NuovoClientePage() {
             <p className="text-xs text-gray-400">Password temporanea</p>
             <p className="font-mono">{result.tempPassword}</p>
           </div>
-          <button className="btn-primary mt-2" onClick={() => router.push("/trainer")}>
+          <button className="btn-primary mt-2" onClick={() => router.push("/trainer/clienti")}>
             Torna alla lista clienti
           </button>
         </div>
@@ -177,7 +177,7 @@ export default function NuovoClientePage() {
           <button
             type="button"
             className="text-sm text-gray-500 underline"
-            onClick={() => router.push("/trainer")}
+            onClick={() => router.push("/trainer/clienti")}
           >
             Torna alla lista clienti
           </button>
