@@ -5,11 +5,15 @@ import RichTextEditor from "@/components/RichTextEditor";
 import WorkoutTimer from "@/components/WorkoutTimer";
 import { WEEKDAY_LABELS } from "@/lib/dates";
 import { IconEdit } from "@/components/icons";
+import ExerciseListEditor from "@/components/ExerciseListEditor";
+import { ExKind, exercisesToHtml, parseExerciseText } from "@/lib/exerciseModel";
+import { BLOCK_CATS, blockCategory, blockMinutes, sessionStats } from "@/lib/blockCategories";
 import {
   BLOCK_TYPES,
   SCORE_TYPES,
   AGGREGATION_TYPES,
   TIMER_TYPES,
+  isMultiSetTimer,
   TIMER_LABELS,
   ACTIVITY_TYPES,
   Block,
@@ -38,6 +42,9 @@ const PASTE_HEADERS: Record<string, string> = {
   "defaticamento": "Defaticamento", "stretching": "Defaticamento",
   "aerobica": "Aerobica", "braccia": "Braccia", "addominali": "Addominali",
   "altro": "Altro",
+  "strength": "Strength", "forza": "Strength", "weightlifting": "Weightlifting", "sollevamento": "Weightlifting",
+  "powerlifting": "Powerlifting", "ginnastica": "Ginnastica", "endurance": "Endurance",
+  "metcon": "Metcon", "cooldown": "Cooldown", "cool down": "Cooldown",
 };
 
 function escHtml(t: string) {
@@ -113,7 +120,7 @@ export type WorkoutDraft = {
 // che il trainer debba ricordarsi di attivarlo a mano ogni volta. Warm up,
 // Skills, Mobility, Altro e Nota per l'atleta restano senza punteggio di
 // default (il trainer può comunque aggiungerlo quando serve).
-const SCORE_DEFAULT_BLOCK_TYPES = ["Il Movemax del giorno", "WOD Specifico", "WOD", "Bodybuilding"];
+const SCORE_DEFAULT_BLOCK_TYPES = ["Il Movemax del giorno", "WOD Specifico", "WOD", "Bodybuilding", "Strength", "Weightlifting", "Powerlifting", "Metcon"];
 
 function formatDatePill(iso?: string): string | null {
   if (!iso) return null;
@@ -126,7 +133,7 @@ function formatDatePill(iso?: string): string | null {
 function timerSummary(block: Block): string | null {
   if (!block.timer) return null;
   const t = block.timer;
-  if (t.type === "EMOM" || t.type === "AMRAP" || t.type === "TABATA") {
+  if (isMultiSetTimer(t.type)) {
     const sets = getTimerSets(t);
     if (sets.length > 1) {
       return `${sets.length}x ${TIMER_LABELS[t.type]} · ${formatClock(totalTimerSeconds(sets))}`;
@@ -182,6 +189,8 @@ function ForTimeIcon() {
 const TIMER_META: Record<string, { color: string; desc: string; icon: React.ReactNode }> = {
   AMRAP: { color: "bg-lime-400", desc: "Il maggior numero di giri possibile", icon: <AmrapIcon /> },
   EMOM: { color: "bg-cyan-400", desc: "Ogni minuto al minuto", icon: <EmomIcon /> },
+  E2MOM: { color: "bg-sky-400", desc: "Ogni 2 minuti al minuto: giri da 2'", icon: <EmomIcon /> },
+  INTERVAL: { color: "bg-fuchsia-400", desc: "Lavoro, recupero e round liberi (es. 3' lavoro / 1' recupero x 5)", icon: <TabataIcon /> },
   TABATA: {
     color: "bg-indigo-400",
     desc: "20 secondi di sforzo seguiti da 10 secondi di riposo",
@@ -242,6 +251,13 @@ const CATEGORY_CHOICES: { label: string; type: string }[] = [
   { label: "Bodybuilding", type: "Bodybuilding" },
   { label: "WOD", type: "WOD" },
   { label: "WOD specifico", type: "WOD Specifico" },
+  { label: "Strength", type: "Strength" },
+  { label: "Weightlifting", type: "Weightlifting" },
+  { label: "Powerlifting", type: "Powerlifting" },
+  { label: "Ginnastica", type: "Ginnastica" },
+  { label: "Endurance", type: "Endurance" },
+  { label: "Metcon", type: "Metcon" },
+  { label: "Cooldown", type: "Cooldown" },
   { label: "Aerobica", type: "Aerobica" },
   { label: "Defaticamento", type: "Defaticamento" },
   { label: "Altro", type: "" },
@@ -444,6 +460,16 @@ export default function WorkoutEditorPanel({
     setSheetOpen(false);
   }
 
+  // Duplica il blocco (copia profonda) subito dopo l'originale e lo apre.
+  function duplicateBlock(index: number) {
+    const src = blocks[index];
+    if (!src) return;
+    const copy: Block = JSON.parse(JSON.stringify(src));
+    if (copy.meta?.exercises) copy.meta.exercises = copy.meta.exercises.map((e, k) => ({ ...e, id: `${e.id}-c${Date.now().toString(36)}${k}` }));
+    setBlocks((b) => [...b.slice(0, index + 1), copy, ...b.slice(index + 1)]);
+    setEditing(index + 1);
+  }
+
   function removeBlock(index: number) {
     setBlocks((b) => b.filter((_, i) => i !== index));
     setEditing(null);
@@ -500,7 +526,7 @@ export default function WorkoutEditorPanel({
         </div>
         <div className="mx-auto max-w-4xl p-5 sm:p-8">
           <div className="mb-6"><p className="text-xs font-bold uppercase tracking-[.16em] text-lime-600">Dettaglio blocco · {editing + 1} di {blocks.length}</p><h2 className="mt-1 text-2xl font-bold text-slate-900">{typeLabel(blocks[editing].type)}</h2></div>
-          <BlockEditor key={editing} block={blocks[editing]} index={editing} total={blocks.length} onChange={(patch) => updateBlock(editing, patch)} onRemove={() => removeBlock(editing)} onMove={(d) => moveBlock(editing, d)} />
+          <BlockEditor key={editing} block={blocks[editing]} index={editing} total={blocks.length} onChange={(patch) => updateBlock(editing, patch)} onRemove={() => removeBlock(editing)} onMove={(d) => moveBlock(editing, d)} onDuplicate={() => duplicateBlock(editing)} />
         </div>
       </div>
     );
@@ -553,7 +579,7 @@ export default function WorkoutEditorPanel({
                 <div className="mt-5"><p className="mb-2 text-xs font-bold uppercase tracking-wide text-slate-500">Focus allenamento</p><div className="flex flex-wrap gap-2">{ACTIVITY_TYPES.map((t) => <button key={t} type="button" onClick={() => setActivityType(activityType === t ? null : t)} className={activityType === t ? "rounded-xl bg-lime-400 px-4 py-2 text-sm font-bold text-slate-950 shadow-sm" : "rounded-xl border border-slate-200 bg-white px-4 py-2 text-sm font-medium text-slate-600 hover:border-lime-300"}>{t}</button>)}</div></div>
               </section>
               {blocks.length === 0 && <section className="rounded-3xl border border-slate-200 bg-white p-5 shadow-sm sm:p-7"><h2 className="mb-4 text-lg font-bold">Inizia a costruire l’allenamento</h2>{pasteBox}</section>}
-              {blocks.length > 0 && <section className="space-y-3"><div className="flex items-end justify-between px-1"><div><p className="text-xs font-bold uppercase tracking-wide text-lime-700">Struttura della sessione</p><h2 className="text-xl font-bold">Blocchi allenamento</h2></div><span className="text-sm text-slate-500">Seleziona un blocco per modificarlo</span></div>{blocks.map((block, i) => { const timer = timerSummary(block); const colors = ["border-sky-200 bg-sky-50", "border-violet-200 bg-violet-50", "border-amber-200 bg-amber-50", "border-emerald-200 bg-emerald-50"]; return <button key={i} id={"block-" + i} type="button" onClick={() => setEditing(i)} className={`group flex w-full items-start gap-4 rounded-2xl border p-4 text-left shadow-sm transition hover:-translate-y-0.5 hover:shadow-md sm:p-5 ${colors[i % colors.length]}`}><span className="grid h-10 w-10 shrink-0 place-items-center rounded-xl bg-white text-sm font-bold text-slate-700 shadow-sm">{String(i + 1).padStart(2, "0")}</span><span className="min-w-0 flex-1"><span className="flex flex-wrap items-center gap-2"><span className="text-lg font-bold">{typeLabel(block.type)}</span>{timer && <span className="rounded-full bg-white/80 px-2.5 py-1 text-xs font-semibold text-slate-600">{timer}</span>}</span><span className="mt-1 block text-sm leading-6 text-slate-600">{blockPreview(block)}</span></span><span className="rounded-lg bg-white/70 px-3 py-2 text-sm font-bold text-slate-600 group-hover:bg-white">Modifica →</span></button>; })}</section>}
+              {blocks.length > 0 && <section className="space-y-3"><div className="flex items-end justify-between px-1"><div><p className="text-xs font-bold uppercase tracking-wide text-lime-700">Struttura della sessione</p><h2 className="text-xl font-bold">Blocchi allenamento</h2></div><span className="text-sm text-slate-500">Seleziona un blocco per modificarlo</span></div>{blocks.map((block, i) => { const timer = timerSummary(block); const cat = BLOCK_CATS[blockCategory(block.type)]; const mins = blockMinutes(block); return <button key={i} id={"block-" + i} type="button" onClick={() => setEditing(i)} className={`group flex w-full items-start gap-4 rounded-2xl border p-4 text-left shadow-sm transition hover:-translate-y-0.5 hover:shadow-md sm:p-5 border-l-4 border-slate-200 ${cat.card}`}><span className="grid h-10 w-10 shrink-0 place-items-center rounded-xl bg-white text-sm font-bold text-slate-700 shadow-sm">{String(i + 1).padStart(2, "0")}</span><span className="min-w-0 flex-1"><span className="flex flex-wrap items-center gap-2"><span className="text-lg font-bold">{typeLabel(block.type)}</span><span className={`rounded-full px-2 py-0.5 text-[10px] font-extrabold uppercase ${cat.chip}`}>{cat.label}</span>{mins !== null && <span className="rounded-full bg-white/80 px-2.5 py-1 text-xs font-semibold text-slate-600">{mins} min</span>}{timer && <span className="rounded-full bg-white/80 px-2.5 py-1 text-xs font-semibold text-slate-600">{timer}</span>}</span><span className="mt-1 block text-sm leading-6 text-slate-600">{blockPreview(block)}</span></span><span className="rounded-lg bg-white/70 px-3 py-2 text-sm font-bold text-slate-600 group-hover:bg-white">Modifica →</span></button>; })}</section>}
               <button type="button" onClick={() => setSheetOpen(true)} className="w-full rounded-2xl border-2 border-dashed border-slate-300 bg-white px-4 py-4 text-left text-sm font-bold text-slate-700 transition hover:border-lime-400 hover:bg-lime-50"><span className="mr-2 inline-grid h-7 w-7 place-items-center rounded-lg bg-lime-400 text-lg">+</span>Aggiungi una sezione alla sessione</button>
               <div className="flex flex-wrap items-center gap-2 rounded-2xl border border-slate-200 bg-white p-4">
             {templates.length > 0 && (
@@ -585,7 +611,7 @@ export default function WorkoutEditorPanel({
 
             </main>
             <aside className="space-y-4 lg:sticky lg:top-24 lg:self-start">
-              <section className="rounded-3xl border border-slate-200 bg-white p-5 shadow-sm"><p className="text-xs font-bold uppercase tracking-wide text-slate-500">Riepilogo</p><h3 className="mt-1 truncate text-xl font-bold">{title || "Nuovo allenamento"}</h3><div className="mt-4 space-y-3 text-sm"><div className="flex justify-between border-b border-slate-100 pb-3"><span className="text-slate-500">Destinazione</span><strong>{contextLabel || "Cliente"}</strong></div><div className="flex justify-between border-b border-slate-100 pb-3"><span className="text-slate-500">Focus</span><strong>{activityType || "Da definire"}</strong></div><div className="flex justify-between"><span className="text-slate-500">Sezioni</span><strong>{blocks.length}</strong></div></div></section>
+              <section className="rounded-3xl border border-slate-200 bg-white p-5 shadow-sm"><p className="text-xs font-bold uppercase tracking-wide text-slate-500">Riepilogo</p><h3 className="mt-1 truncate text-xl font-bold">{title || "Nuovo allenamento"}</h3><div className="mt-4 space-y-3 text-sm"><div className="flex justify-between border-b border-slate-100 pb-3"><span className="text-slate-500">Destinazione</span><strong>{contextLabel || "Cliente"}</strong></div><div className="flex justify-between border-b border-slate-100 pb-3"><span className="text-slate-500">Focus</span><strong>{activityType || "Da definire"}</strong></div><div className="flex justify-between border-b border-slate-100 pb-3"><span className="text-slate-500">Sezioni</span><strong>{blocks.length}</strong></div><div className="flex justify-between border-b border-slate-100 pb-3"><span className="text-slate-500">Durata</span><strong>{(() => { const st = sessionStats(blocks, activityType); return st.minutes > 0 ? `${st.minutes} min` : "—"; })()}</strong></div><div className="flex justify-between"><span className="text-slate-500">Intensità</span><strong>{sessionStats(blocks, activityType).intensity || "—"}</strong></div></div></section>
               <section className="rounded-3xl border border-lime-200 bg-lime-50 p-5"><h3 className="font-bold">Suggerimento</h3><p className="mt-1 text-sm leading-5 text-slate-600">Organizza la sessione in sezioni: warm up, parte principale, accessori e defaticamento.</p></section>
             </aside>
           </div>
@@ -997,6 +1023,7 @@ function BlockEditor({
   onChange,
   onRemove,
   onMove,
+  onDuplicate,
 }: {
   block: Block;
   index: number;
@@ -1004,13 +1031,18 @@ function BlockEditor({
   onChange: (patch: Partial<Block>) => void;
   onRemove: () => void;
   onMove: (direction: -1 | 1) => void;
+  onDuplicate: () => void;
 }) {
   const [showTimerPreview, setShowTimerPreview] = useState(false);
   const isCustomType = !BLOCK_TYPES.includes(block.type);
   const [showOptions, setShowOptions] = useState(false);
   const [exerciseParsable] = useState(() => parseExercise(block.description) !== null);
   const [useRich] = useState(() => !isPlainHtml(block.description));
-  const exerciseMode = exerciseParsable && EXERCISE_TYPES.includes(block.type);
+  const structured = !!block.meta?.exercises;
+  const exerciseMode = !structured && exerciseParsable && EXERCISE_TYPES.includes(block.type);
+  const catKey = blockCategory(block.type);
+  const defaultKind: ExKind = catKey === "weightlifting" ? "weightlifting" : catKey === "powerlifting" ? "powerlifting" : catKey === "skill" ? "ginnastica" : catKey === "endurance" ? "endurance" : catKey === "metcon" ? "metcon" : "forza";
+  const meta = block.meta || {};
   const showAll = !exerciseMode || showOptions;
   const scores = getBlockScoresRaw(block);
 
@@ -1066,7 +1098,42 @@ function BlockEditor({
         />
       )}
 
-      {exerciseMode ? (
+      <div className="grid grid-cols-3 gap-2">
+        <label className="text-[11px] font-semibold text-gray-500">Durata (min)
+          <input className="input mt-0.5 !py-1.5 text-sm" inputMode="numeric" value={meta.duration || ""} onChange={(e) => onChange({ meta: { ...meta, duration: e.target.value } })} placeholder="es. 12" />
+        </label>
+        <label className="text-[11px] font-semibold text-gray-500">Focus
+          <input className="input mt-0.5 !py-1.5 text-sm" value={meta.focus || ""} onChange={(e) => onChange({ meta: { ...meta, focus: e.target.value } })} placeholder="es. Squat" />
+        </label>
+        <label className="text-[11px] font-semibold text-gray-500">Intensità
+          <select className="input mt-0.5 !py-1.5 text-sm" value={meta.intensity || ""} onChange={(e) => onChange({ meta: { ...meta, intensity: e.target.value } })}>
+            <option value="">—</option>
+            {["Bassa", "Media", "Alta", "Massimale"].map((x) => <option key={x}>{x}</option>)}
+          </select>
+        </label>
+      </div>
+
+      <ToggleSection
+        label="Esercizi con parametri (serie, carico, %1RM, RPE, recuperi, schemi)"
+        enabled={structured}
+        onToggle={(on) => {
+          if (on) {
+            const rows = block.description ? parseExerciseText(htmlToLines(block.description).join("\n"), defaultKind) : [];
+            onChange({ meta: { ...meta, exercises: rows }, description: rows.length ? exercisesToHtml(rows) : block.description });
+          } else {
+            const { exercises: _drop, ...restMeta } = meta;
+            onChange({ meta: restMeta });
+          }
+        }}
+      >
+        <ExerciseListEditor
+          rows={meta.exercises || []}
+          defaultKind={defaultKind}
+          onChange={(rows) => onChange({ meta: { ...meta, exercises: rows }, description: exercisesToHtml(rows) })}
+        />
+      </ToggleSection>
+
+      {structured ? null : exerciseMode ? (
         <ExerciseFields block={block} onChange={onChange} />
       ) : useRich ? (
         <RichTextEditor
@@ -1239,6 +1306,10 @@ function BlockEditor({
                         onChange({ timer: { type: "AMRAP", minutes: 20, seconds: 0 } });
                       } else if (t === "EMOM") {
                         onChange({ timer: { type: "EMOM", minutes: 1, seconds: 0, rounds: 10 } });
+                      } else if (t === "E2MOM") {
+                        onChange({ timer: { type: "E2MOM", minutes: 2, seconds: 0, rounds: 5 } });
+                      } else if (t === "INTERVAL") {
+                        onChange({ timer: { type: "INTERVAL", minutes: 3, seconds: 0, restMinutes: 1, restSeconds: 0, rounds: 5 } });
                       } else if (t === "TABATA") {
                         onChange({
                           timer: {
@@ -1272,9 +1343,9 @@ function BlockEditor({
                     <div className="px-3 pb-3">
                       {t === "AMRAP" ? (
                         <AmrapEditor timer={block.timer!} onChange={(nt) => onChange({ timer: nt })} />
-                      ) : t === "EMOM" ? (
+                      ) : t === "EMOM" || t === "E2MOM" ? (
                         <EmomEditor timer={block.timer!} onChange={(nt) => onChange({ timer: nt })} />
-                      ) : t === "TABATA" ? (
+                      ) : t === "TABATA" || t === "INTERVAL" ? (
                         <TabataEditor timer={block.timer!} onChange={(nt) => onChange({ timer: nt })} />
                       ) : (
                         <div className="space-y-2">
@@ -1339,9 +1410,12 @@ function BlockEditor({
             ↓ Sposta giù
           </button>
         </div>
-        <button type="button" onClick={onRemove} className="text-red-600 px-2 py-1">
-          Elimina blocco
-        </button>
+        <div className="flex items-center gap-1">
+          <button type="button" onClick={onDuplicate} className="px-2.5 py-1 rounded-full border border-gray-200 bg-white">⧉ Duplica blocco</button>
+          <button type="button" onClick={onRemove} className="text-red-600 px-2 py-1">
+            Elimina blocco
+          </button>
+        </div>
       </div>
     </div>
   );
@@ -1398,7 +1472,8 @@ function EmomEditor({ timer, onChange }: { timer: TimerConfig; onChange: (t: Tim
   if (timer.sets && timer.sets.length > 0) {
     return <TimerSetsEditor timer={timer} onChange={onChange} />;
   }
-  const minutes = timer.minutes ?? 1;
+  const type = timer.type === "E2MOM" ? "E2MOM" : "EMOM";
+  const minutes = timer.minutes ?? (type === "E2MOM" ? 2 : 1);
   const seconds = timer.seconds ?? 0;
   const rounds = timer.rounds ?? 10;
   const total = (minutes * 60 + seconds) * rounds;
@@ -1407,8 +1482,8 @@ function EmomEditor({ timer, onChange }: { timer: TimerConfig; onChange: (t: Tim
       <DurationField
         minutes={minutes}
         seconds={seconds}
-        onMinutes={(m) => onChange({ type: "EMOM", minutes: m, seconds, rounds })}
-        onSeconds={(s) => onChange({ type: "EMOM", minutes, seconds: s, rounds })}
+        onMinutes={(m) => onChange({ type, minutes: m, seconds, rounds })}
+        onSeconds={(s) => onChange({ type, minutes, seconds: s, rounds })}
         label="Durata/giro"
       />
       <div className="flex items-center gap-1.5 border border-gray-200 rounded-xl px-3 py-2">
@@ -1418,7 +1493,7 @@ function EmomEditor({ timer, onChange }: { timer: TimerConfig; onChange: (t: Tim
           className="w-14 outline-none bg-transparent"
           value={rounds}
           onChange={(e) =>
-            onChange({ type: "EMOM", minutes, seconds, rounds: Math.max(1, Number(e.target.value) || 1) })
+            onChange({ type, minutes, seconds, rounds: Math.max(1, Number(e.target.value) || 1) })
           }
         />
         <span className="ml-auto text-xs text-gray-400 shrink-0">Giri</span>
@@ -1430,7 +1505,7 @@ function EmomEditor({ timer, onChange }: { timer: TimerConfig; onChange: (t: Tim
         type="button"
         onClick={() =>
           onChange({
-            type: "EMOM",
+            type,
             sets: [
               { minutes, seconds, restMinutes: 0, restSeconds: 0 },
               { minutes, seconds, restMinutes: 0, restSeconds: 0 },
@@ -1455,6 +1530,7 @@ function EmomEditor({ timer, onChange }: { timer: TimerConfig; onChange: (t: Tim
 // TABATA: lavoro, recupero e round come campi separati e liberi (di default
 // 20"/10"/8 round, il tabata classico, ma modificabili).
 function TabataEditor({ timer, onChange }: { timer: TimerConfig; onChange: (t: TimerConfig) => void }) {
+  const type = timer.type === "INTERVAL" ? "INTERVAL" : "TABATA";
   const minutes = timer.minutes ?? 0;
   const seconds = timer.seconds ?? 20;
   const restMinutes = timer.restMinutes ?? 0;
@@ -1463,7 +1539,7 @@ function TabataEditor({ timer, onChange }: { timer: TimerConfig; onChange: (t: T
   const total = (minutes * 60 + seconds + restMinutes * 60 + restSeconds) * rounds;
 
   function patch(p: Partial<TimerConfig>) {
-    onChange({ type: "TABATA", minutes, seconds, restMinutes, restSeconds, rounds, ...p });
+    onChange({ type, minutes, seconds, restMinutes, restSeconds, rounds, ...p });
   }
 
   return (

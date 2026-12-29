@@ -5,10 +5,17 @@ import Link from "next/link";
 import { createClient } from "@/lib/supabase/client";
 import { addDays, getWeekDays, startOfWeek, toISODate } from "@/lib/dates";
 import WorkoutEditorPanel, { WorkoutDraft } from "@/components/WorkoutEditorPanel";
+import SessionPanelBody from "@/components/SessionPanelBody";
+import CellSummary from "@/components/CellSummary";
+import { DOMAINS, domainFromActivity } from "@/lib/domains";
+import ProgramAssistantPanel, { type ApproveArgs } from "@/components/ProgramAssistantPanel";
+import { saveApprovedProgram, planProgramSave } from "@/lib/engine";
 import ShareInviteButton from "@/components/ShareInviteButton";
 import ClientChatButton from "@/components/ClientChatButton";
 import ClientSettingsButton from "@/components/ClientSettingsButton";
 import { Block, ClientScores, getBlockScores, readBlockNote, readClientScoreEntry, displayScoreValue, htmlToLines } from "@/lib/workoutTypes";
+import { ensureBlockIds } from "@/lib/workoutTypes";
+import { insertAssignment, upsertAssignmentConfirmed } from "@/lib/assignmentWrite";
 import {
   IconLibrary,
   IconEdit,
@@ -116,6 +123,8 @@ export default function WeekCalendar({
   const [loading, setLoading] = useState(true);
   const [editingDate, setEditingDate] = useState<string | null>(openEditor && initialDate ? initialDate : null);
   const [saving, setSaving] = useState(false);
+  const [assistantOpen, setAssistantOpen] = useState(false);
+  const [assistantDraft, setAssistantDraft] = useState<{ date: string; draft: WorkoutDraft } | null>(null);
   const [templates, setTemplates] = useState<WeekTemplate[]>([]);
   const [openMenu, setOpenMenu] = useState<"template" | "copy" | null>(null);
   const [banner, setBanner] = useState<string | null>(null);
@@ -232,26 +241,82 @@ export default function WeekCalendar({
     setSaving(true);
 
     const existing = assignments[editingDate];
-
-    if (existing) {
-      await supabase
+    const result = existing
+      ? await supabase
         .from("workout_assignments")
-        .update({ title: draft.title, blocks: draft.blocks, activity_type: draft.activityType ?? null })
-        .eq("id", existing.id);
-    } else {
-      await supabase.from("workout_assignments").insert({
+        .update({ title: draft.title, blocks: ensureBlockIds(draft.blocks), activity_type: draft.activityType ?? null })
+        .eq("id", existing.id)
+      : await insertAssignment(supabase, {
         client_id: clientId,
         trainer_id: trainerId,
         date: editingDate,
         title: draft.title,
         blocks: draft.blocks,
         activity_type: draft.activityType ?? null,
-      });
+      }).then((o) => (o.ok ? { error: null } : { error: { message: o.message, conflict: o.conflict } }));
+    if (result.error) {
+      setSaving(false);
+      flashBanner(("conflict" in result.error && result.error.conflict) ? result.error.message : `Salvataggio non riuscito: ${result.error.message}`);
+      if ("conflict" in result.error && result.error.conflict) { setEditingDate(null); loadWeek(); }
+      return;
     }
 
     setSaving(false);
     setEditingDate(null);
+    setAssistantDraft(null);
     loadWeek();
+  }
+
+  // Approvazione esplicita del trainer (conferma nel pannello): salva le sedute selezionate senza sovrascrivere giorni occupati.
+  async function approveProgram(args: ApproveArgs) {
+    const todayIso = new Intl.DateTimeFormat("en-CA", { timeZone: "Europe/Rome", year: "numeric", month: "2-digit", day: "2-digit" }).format(new Date());
+    const result = await saveApprovedProgram(supabase, { kind: "client", clientId, trainerId }, { ...args, todayIso });
+    if (result.saved > 0) {
+      // Porta il calendario sulla prima seduta salvata: altrimenti le nuove sedute (di norma in settimane successive) sembrano non esserci.
+      const first = result.plan.toSave[0]?.date;
+      if (first) { setSelectedDate(first); setWeekStart(startOfWeek(new Date(`${first}T00:00:00`))); }
+      loadWeek();
+    }
+    return result;
+  }
+
+  // Controllo in sola lettura mostrato prima della conferma (stesse regole del salvataggio).
+  async function planProgram(args: ApproveArgs) {
+    const todayIso = new Intl.DateTimeFormat("en-CA", { timeZone: "Europe/Rome", year: "numeric", month: "2-digit", day: "2-digit" }).format(new Date());
+    return planProgramSave(supabase, { kind: "client", clientId, trainerId }, { ...args, todayIso });
+  }
+
+  async function openAssistantDraft(date: string, draft: WorkoutDraft) {
+    const { data, error } = await supabase
+      .from("workout_assignments")
+      .select("*")
+      .eq("client_id", clientId)
+      .eq("trainer_id", trainerId)
+      .eq("date", date)
+      .limit(1)
+      .maybeSingle();
+    if (error) {
+      flashBanner("Non riesco a controllare la seduta esistente. Riprova.");
+      return;
+    }
+    const existing = data as Assignment | null;
+    if (existing && (existing.completed || Object.keys(existing.client_scores || {}).length > 0)) {
+      flashBanner("Questa data contiene risultati del cliente. Ho lasciato la seduta intatta: scegli un altro giorno.");
+      return;
+    }
+    if (existing && !window.confirm("Questa data ha già una seduta. Vuoi sostituirla con la proposta nell’editor?")) return;
+
+    setAssignments((current) => {
+      const next = { ...current };
+      if (existing) next[date] = existing;
+      else delete next[date];
+      return next;
+    });
+    setSelectedDate(date);
+    setWeekStart(startOfWeek(new Date(`${date}T00:00:00`)));
+    setAssistantDraft({ date, draft });
+    setAssistantOpen(false);
+    setEditingDate(date);
   }
 
   async function handleDelete() {
@@ -325,6 +390,7 @@ export default function WeekCalendar({
     );
     if (!ok) return;
 
+    const notWritten: string[] = [];
     for (const p of pairs) {
       const existingTarget = assignments[p.targetIso];
       if (existingTarget) {
@@ -337,17 +403,11 @@ export default function WeekCalendar({
           })
           .eq("id", existingTarget.id);
       } else {
-        await supabase.from("workout_assignments").insert({
-          client_id: clientId,
-          trainer_id: trainerId,
-          date: p.targetIso,
-          title: p.source.title,
-          blocks: p.source.blocks,
-          activity_type: p.source.activity_type,
-        });
+        const o = await upsertAssignmentConfirmed(supabase, { client_id: clientId, trainer_id: trainerId, date: p.targetIso, title: p.source.title, blocks: p.source.blocks, activity_type: p.source.activity_type });
+        if (!o.ok) notWritten.push(o.message);
       }
     }
-    flashBanner(`Copiati ${pairs.length} giorni sulla settimana visualizzata.`);
+    flashBanner(notWritten.length ? `Copiati ${pairs.length - notWritten.length} giorni su ${pairs.length}. ${notWritten[0]}` : `Copiati ${pairs.length} giorni sulla settimana visualizzata.`);
     loadWeek();
   }
 
@@ -448,6 +508,7 @@ export default function WeekCalendar({
     );
     if (!ok) return;
 
+    const notWritten: string[] = [];
     for (const entry of tpl.days) {
       const targetIso = days[entry.offset]?.iso;
       if (!targetIso) continue;
@@ -458,18 +519,12 @@ export default function WeekCalendar({
           .update({ title: entry.title, blocks: entry.blocks, activity_type: entry.activityType })
           .eq("id", existingTarget.id);
       } else {
-        await supabase.from("workout_assignments").insert({
-          client_id: clientId,
-          trainer_id: trainerId,
-          date: targetIso,
-          title: entry.title,
-          blocks: entry.blocks,
-          activity_type: entry.activityType,
-        });
+        const o = await upsertAssignmentConfirmed(supabase, { client_id: clientId, trainer_id: trainerId, date: targetIso, title: entry.title, blocks: entry.blocks, activity_type: entry.activityType });
+        if (!o.ok) notWritten.push(o.message);
       }
     }
     setOpenMenu(null);
-    flashBanner(`Modello "${tpl.name}" applicato a questa settimana.`);
+    flashBanner(notWritten.length ? `Modello "${tpl.name}" applicato in parte. ${notWritten[0]}` : `Modello "${tpl.name}" applicato a questa settimana.`);
     loadWeek();
   }
 
@@ -485,69 +540,17 @@ export default function WeekCalendar({
 
   return (
     <div>
-      <div className="grid grid-cols-1 lg:grid-cols-[1fr_1.25fr_1fr] gap-3 mb-3">
-        <div className="bg-[#F1F0EA] rounded-2xl p-5 flex flex-col items-center text-center">
-          <div className="w-10 h-10 rounded-xl bg-white flex items-center justify-center mb-2 text-gray-700">
-            <IconLibrary className="w-5 h-5" />
-          </div>
-          <p className="text-lg font-semibold mb-3">Library</p>
-          <div className="flex gap-2 w-full">
-            <button
-              onClick={() => setLibraryTab("programmi")}
-              className={`flex-1 rounded-full px-3 py-2 text-xs font-medium ${
-                libraryTab === "programmi" ? "bg-brand text-brand-dark" : "bg-white text-gray-600"
-              }`}
-            >
-              Programmi
-            </button>
-            <button
-              onClick={() => setLibraryTab("templates")}
-              className={`flex-1 rounded-full px-3 py-2 text-xs font-medium ${
-                libraryTab === "templates" ? "bg-brand text-brand-dark" : "bg-white text-gray-600"
-              }`}
-            >
-              Templates
-            </button>
-          </div>
-          <div className="flex items-center gap-2 w-full mt-3">
-            <button
-              onClick={goToday}
-              className="bg-white rounded-full px-3 py-2 text-xs text-gray-700 hover:bg-gray-50"
-            >
-              Oggi
-            </button>
-            <button
-              className="text-gray-500 hover:text-gray-800 text-sm"
-              onClick={() => setWeekStart(addDays(weekStart, -7))}
-            >
-              ←
-            </button>
-            <span className="flex-1 text-center text-xs font-medium text-gray-600">
-              {days[0].dayNumber}/{days[0].month} – {days[6].dayNumber}/{days[6].month}
-            </span>
-            <button
-              className="text-gray-500 hover:text-gray-800 text-sm"
-              onClick={() => setWeekStart(addDays(weekStart, 7))}
-            >
-              →
-            </button>
-            <IconGrid className="w-4 h-4 text-gray-300" />
-            <IconList className="w-4 h-4 text-gray-700" />
-          </div>
-        </div>
-
-        <div className="bg-[#C7E86B] rounded-2xl p-5 text-[#1D2A0F] flex flex-col justify-between">
-          <div className="flex items-center gap-2.5 mb-4">
-            <div className="w-9 h-9 rounded-full bg-[#1D2A0F] text-[#C7E86B] flex items-center justify-center text-xs font-semibold shrink-0">
+      <div className="mb-3 flex flex-wrap items-center gap-3 rounded-2xl border border-slate-200 bg-white p-3 shadow-sm">
+        <div className="flex items-center gap-2.5 ">
+            <div className="w-9 h-9 rounded-full bg-slate-900 text-brand flex items-center justify-center text-xs font-semibold shrink-0">
               {initials(clientName)}
             </div>
             <div>
               <p className="text-[15px] font-semibold leading-tight">{clientName}</p>
-              <p className="text-[11px] text-[#3B4D22]">Scheda individuale</p>
+              <p className="text-[11px] text-slate-500">Scheda individuale</p>
             </div>
           </div>
-
-          {andamento &&
+        {andamento &&
             (() => {
               const tier = andamentoTier(andamento.daysInactive);
               const color = TIER_COLOR[tier];
@@ -556,10 +559,10 @@ export default function WeekCalendar({
               const circumference = 138.2;
               const dashoffset = circumference * (1 - pct / 100);
               return (
-                <div className="flex items-center gap-3.5 bg-white/35 rounded-xl px-3.5 py-3 mb-3">
-                  <div className="relative w-[52px] h-[52px] shrink-0">
-                    <svg width="52" height="52" viewBox="0 0 52 52">
-                      <circle cx="26" cy="26" r="22" fill="none" stroke="rgba(29,42,15,0.15)" strokeWidth="5" />
+                <div className="flex items-center gap-3.5 rounded-xl bg-slate-50 px-3 py-1.5">
+                  <div className="relative w-[40px] h-[40px] shrink-0">
+                    <svg width="40" height="40" viewBox="0 0 52 52">
+                      <circle cx="26" cy="26" r="22" fill="none" stroke="rgba(15,23,42,0.1)" strokeWidth="5" />
                       <circle
                         cx="26"
                         cy="26"
@@ -582,13 +585,13 @@ export default function WeekCalendar({
                       <p className="text-[15px] font-semibold">
                         {andamento.streak > 0 ? `🔥 ${andamento.streak}` : "0"}
                       </p>
-                      <p className="text-[10px] text-[#3B4D22] uppercase tracking-wide mt-0.5">Streak</p>
+                      <p className="text-[10px] text-slate-500 uppercase tracking-wide mt-0.5">Streak</p>
                     </div>
                     <div>
                       <p className="text-[15px] font-semibold" style={{ color }}>
                         {lastActivityLabel(andamento.daysInactive)}
                       </p>
-                      <p className="text-[10px] text-[#3B4D22] uppercase tracking-wide mt-0.5">
+                      <p className="text-[10px] text-slate-500 uppercase tracking-wide mt-0.5">
                         Ultima attività
                       </p>
                     </div>
@@ -596,43 +599,34 @@ export default function WeekCalendar({
                 </div>
               );
             })()}
-
-          <div className="flex items-center justify-between mt-auto">
-            <Link href={`/trainer/clienti/${clientId}`} className="text-xs text-[#1D2A0F]/60 hover:text-[#1D2A0F] underline">
-              ← Torna al cliente
-            </Link>
-            <div className="flex items-center gap-2">
+        <div className="flex items-center gap-2">
+          <div className="flex items-center gap-2">
               <ClientChatButton
                 clientId={clientId}
-                className="w-8 h-8 rounded-full bg-[#1D2A0F]/10 flex items-center justify-center text-[#1D2A0F] hover:bg-[#1D2A0F]/20"
+                className="w-8 h-8 rounded-full bg-slate-100 flex items-center justify-center text-slate-700 hover:bg-slate-200"
               >
                 <IconChat className="w-4 h-4" />
               </ClientChatButton>
               <ShareInviteButton
                 clientId={clientId}
                 clientName={clientName}
-                className="w-8 h-8 rounded-full bg-[#1D2A0F]/10 flex items-center justify-center text-[#1D2A0F] hover:bg-[#1D2A0F]/20"
+                className="w-8 h-8 rounded-full bg-slate-100 flex items-center justify-center text-slate-700 hover:bg-slate-200"
               >
                 <IconShare className="w-4 h-4" />
               </ShareInviteButton>
               <ClientSettingsButton
                 clientId={clientId}
                 clientName={clientName}
-                className="w-8 h-8 rounded-full bg-[#1D2A0F] flex items-center justify-center text-[#C7E86B]"
+                className="w-8 h-8 rounded-full bg-slate-900 flex items-center justify-center text-brand"
               >
                 <IconSettings className="w-4 h-4" />
               </ClientSettingsButton>
             </div>
-          </div>
+          <Link href={`/trainer/clienti/${clientId}`} className="text-xs font-semibold text-slate-500 hover:text-slate-800 hover:underline">Scheda cliente →</Link>
         </div>
-
-        <div className="bg-[#F1F0EA] rounded-2xl p-5 flex flex-col items-center text-center">
-          <div className="w-10 h-10 rounded-xl bg-white flex items-center justify-center mb-2 text-gray-700">
-            <IconEdit className="w-5 h-5" />
-          </div>
-          <p className="text-lg font-semibold mb-3">Action</p>
+        <div className="ml-auto flex flex-wrap items-center gap-2">
           {clipboard && (
-            <div className="w-full flex items-center justify-between bg-brand/10 text-brand-dark text-[11px] rounded-full px-3 py-1.5 mb-2">
+            <div className="flex items-center gap-2 bg-brand/15 text-slate-800 text-[11px] rounded-xl px-3 py-1.5">
               <span className="truncate">Sessione copiata, pronta da incollare</span>
               <button
                 onClick={() => setClipboard(null)}
@@ -643,17 +637,12 @@ export default function WeekCalendar({
               </button>
             </div>
           )}
-          <button
-            onClick={openNewSession}
-            className="w-full bg-brand text-brand-dark rounded-full px-3 py-2.5 text-sm font-medium mb-2"
-          >
-            + Sessione
-          </button>
-          <div className="flex gap-2 w-full">
-            <div className="relative flex-1">
+          <button type="button" onClick={goToday} className="rounded-xl border border-slate-200 bg-white px-3.5 py-2 text-sm font-semibold text-slate-700 hover:bg-slate-50">Oggi</button>
+          <div className="flex items-center gap-2">
+            <div className="relative">
               <button
                 onClick={() => setOpenMenu(openMenu === "template" ? null : "template")}
-                className="w-full bg-white rounded-full px-3 py-2 text-xs text-gray-700 hover:bg-gray-50"
+                className="rounded-xl border border-slate-200 bg-white px-3.5 py-2 text-sm font-semibold text-slate-700 hover:bg-slate-50"
               >
                 Modello di settimana ▾
               </button>
@@ -680,10 +669,10 @@ export default function WeekCalendar({
                 </div>
               )}
             </div>
-            <div className="relative flex-1">
+            <div className="relative">
               <button
                 onClick={() => setOpenMenu(openMenu === "copy" ? null : "copy")}
-                className="w-full bg-white rounded-full px-3 py-2 text-xs text-gray-700 hover:bg-gray-50"
+                className="rounded-xl border border-slate-200 bg-white px-3.5 py-2 text-sm font-semibold text-slate-700 hover:bg-slate-50"
               >
                 {weekClipboard ? "Settimana copiata ✓ ▾" : "Copia settimana ▾"}
               </button>
@@ -795,6 +784,7 @@ export default function WeekCalendar({
               })()}
             </div>
           </div>
+          <button type="button" onClick={openNewSession} className="rounded-xl bg-brand px-4 py-2 text-sm font-extrabold text-brand-dark shadow-sm hover:brightness-95">+ Sessione</button>
         </div>
       </div>
 
@@ -803,25 +793,25 @@ export default function WeekCalendar({
       )}
 
       {loading ? <p className="text-gray-400 text-sm">Caricamento…</p> : (
-        <div className="grid gap-4 xl:grid-cols-[minmax(0,1fr)_330px]">
+        <div className="grid gap-4 2xl:grid-cols-[minmax(0,1fr)_380px]">
           <section className="min-w-0 rounded-3xl border border-slate-200 bg-white p-3 shadow-sm sm:p-4">
             <div className="mb-3 flex flex-wrap items-center justify-between gap-2 px-1">
-              <div><p className="text-xs font-bold uppercase tracking-wide text-lime-700">Settimana cliente</p><h2 className="text-lg font-bold text-slate-900">Allenamenti di {clientName}</h2></div>
+              <div className="flex flex-wrap items-center justify-between gap-3"><div><p className="text-xs font-bold uppercase tracking-wide text-lime-700">Settimana cliente</p><h2 className="text-lg font-bold text-slate-900">Allenamenti di {clientName}</h2></div><button type="button" onClick={() => setAssistantOpen(true)} className="rounded-xl bg-lime-400 px-3 py-2 text-xs font-bold text-slate-950 shadow-sm hover:bg-lime-300">✦ Assistente programmazione</button></div>
                 <div className="flex items-center gap-2"><button type="button" aria-label="Settimana precedente" onClick={() => { const next = addDays(weekStart, -7); setWeekStart(next); setSelectedDate(getWeekDays(next)[0].iso); setDetailsOpen(true); }} className="grid h-9 w-9 place-items-center rounded-xl border border-slate-200">←</button><span className="min-w-[115px] text-center text-sm font-semibold text-slate-700">{days[0].dayNumber}/{days[0].month} – {days[6].dayNumber}/{days[6].month}</span><button type="button" aria-label="Settimana successiva" onClick={() => { const next = addDays(weekStart, 7); setWeekStart(next); setSelectedDate(getWeekDays(next)[0].iso); setDetailsOpen(true); }} className="grid h-9 w-9 place-items-center rounded-xl border border-slate-200">→</button><button type="button" aria-expanded={detailsOpen} aria-controls="client-day-details" onClick={() => setDetailsOpen((open) => !open)} className="rounded-xl border border-slate-200 px-3 py-2 text-xs font-semibold text-slate-700 xl:hidden">{detailsOpen ? "Nascondi dettagli" : "Dettagli giorno"}</button></div>
             </div>
             <div className="grid grid-cols-2 gap-2 sm:grid-cols-4 lg:grid-cols-7">
               {days.map((day, i) => {
                 const a = assignments[day.iso]; const active = selectedDate === day.iso; const isToday = day.iso === todayIso;
-                const tone = ["border-sky-200 bg-sky-50", "border-violet-200 bg-violet-50", "border-amber-200 bg-amber-50", "border-emerald-200 bg-emerald-50"][i % 4];
+                const tone = a ? DOMAINS[domainFromActivity(a.activity_type)].light : "border-slate-200 bg-white";
                 return <button key={day.iso} type="button" aria-pressed={active} onClick={() => { setSelectedDate(day.iso); setDetailsOpen(true); }} className={`min-h-[180px] rounded-2xl border p-2.5 text-left transition hover:-translate-y-0.5 hover:shadow-md focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-lime-500 ${active ? "border-lime-400 bg-lime-50 ring-2 ring-lime-400" : "border-slate-200 bg-slate-50/70"}`}>
                   <div className="mb-2 flex items-center justify-between"><span className="text-[11px] font-bold uppercase text-slate-500">{day.label}</span><span className={`grid h-8 w-8 place-items-center rounded-xl text-sm font-bold ${active || isToday ? "bg-lime-400 text-slate-950" : "bg-white text-slate-700"}`}>{day.dayNumber}</span></div>
-                  {a ? <div className={`min-h-[145px] rounded-xl border p-2 ${tone}`}><span className="mb-1 inline-block max-w-full truncate rounded-full bg-white/80 px-2 py-1 text-[9px] font-bold text-slate-600">{a.activity_type || "Allenamento"}</span><span className="block line-clamp-2 text-sm font-bold leading-tight text-slate-900">{a.title}</span><div className="mt-2 space-y-1">{a.blocks.slice(0, 3).map((b, bi) => <div key={bi} className="text-[10px] leading-snug text-slate-600"><span className="font-semibold text-slate-800">{b.type}</span><span className="mt-0.5 block line-clamp-2">{htmlToLines(b.description).slice(0, 2).join(" · ") || "Apri per i dettagli"}</span></div>)}</div>{a.blocks.length > 3 && <span className="mt-1 block text-[10px] font-semibold text-slate-500">+{a.blocks.length - 3} sezioni</span>}{(a.completed || Object.keys(a.client_scores || {}).length > 0) && <span className="mt-2 block text-[10px] font-bold text-emerald-700">✓ Risultati inseriti</span>}</div> : <div className="flex min-h-[145px] flex-col items-center justify-center rounded-xl border border-dashed border-slate-300 bg-white text-slate-400"><span className="text-2xl">+</span><span className="text-[10px] font-semibold">Aggiungi sessione</span>{clipboard && <span className="mt-1 text-[9px] text-lime-700">Incolla sessione</span>}</div>}
+                  {a ? <div className={`min-h-[145px] rounded-xl border p-2 ${tone}`}><span className="mb-1 inline-block max-w-full truncate rounded-full bg-white/80 px-2 py-1 text-[9px] font-bold text-slate-600">{a.activity_type || "Allenamento"}</span><span className="block line-clamp-2 text-sm font-bold leading-tight text-slate-900">{a.title}</span><CellSummary blocks={a.blocks} />{(a.completed || Object.keys(a.client_scores || {}).length > 0) && <span className="mt-2 block text-[10px] font-bold text-emerald-700">✓ Risultati inseriti</span>}</div> : <div className="flex min-h-[145px] flex-col items-center justify-center rounded-xl border border-dashed border-slate-300 bg-white text-slate-400"><span className="text-2xl">+</span><span className="text-[10px] font-semibold">Aggiungi sessione</span>{clipboard && <span className="mt-1 text-[9px] text-lime-700">Incolla sessione</span>}</div>}
                 </button>;
               })}
             </div>
           </section>
-          {(() => { const day = days.find((d) => d.iso === selectedDate) || days[0]; const a = assignments[day.iso]; return <aside id="client-day-details" className={`rounded-3xl border border-slate-200 bg-white p-4 shadow-sm sm:p-5 ${detailsOpen ? "" : "hidden xl:block"}`}><div className="mb-4 flex items-start justify-between border-b border-slate-100 pb-4"><div><p className="text-xs font-bold uppercase tracking-wide text-slate-500">{day.label}</p><h2 className="text-2xl font-bold text-slate-900">{day.dayNumber} {day.month}</h2></div><button type="button" onClick={() => setEditingDate(day.iso)} className="rounded-xl bg-lime-400 px-3 py-2 text-sm font-bold text-slate-950">{a ? "Modifica" : "+ Sessione"}</button></div>
-            {a ? <><div className="mb-4 flex items-center gap-3"><div className="grid h-12 w-12 place-items-center rounded-2xl bg-violet-100 text-xl">✣</div><div className="min-w-0 flex-1"><h3 className="truncate text-xl font-bold">{a.title}</h3><p className="text-sm text-slate-500">{a.activity_type || "Allenamento"}</p></div><button type="button" onClick={() => copySessionToClipboard(a)} title="Copia sessione" className="rounded-xl border border-slate-200 p-2"><IconCopy className="h-4 w-4" /></button><button type="button" onClick={() => deleteDay(day)} title="Elimina sessione" className="rounded-xl border border-slate-200 p-2 text-red-600"><IconTrash className="h-4 w-4" /></button></div><div className="space-y-2.5">{a.blocks.map((b, bi) => { const note = b.type === "Nota per l'atleta"; const colors = note ? "border-amber-300 bg-amber-50" : ["border-violet-300 bg-violet-50", "border-sky-300 bg-sky-50", "border-emerald-300 bg-emerald-50"][bi % 3]; return <section key={bi} className={`rounded-2xl border-l-4 p-3.5 ${colors}`}><h4 className="font-bold">{b.type}</h4><div className="mt-1 space-y-0.5 text-sm leading-5 text-slate-700">{htmlToLines(b.description).map((line, li) => <p key={li}>{line}</p>)}</div>{b.timer && <p className="mt-2 text-xs font-semibold text-slate-500">Timer configurato</p>}</section>; })}</div>{(a.completed || Object.keys(a.client_scores || {}).length > 0) && <button type="button" onClick={() => setResultsDate(day.iso)} className="mt-3 w-full rounded-xl border border-emerald-200 bg-emerald-50 px-3 py-2 text-left text-sm font-semibold text-emerald-800">✓ {a.completed ? "Allenamento completato" : "Risultati inseriti"}{a.fatigue ? ` · fatica ${a.fatigue}/10` : ""} · Vedi risultati →</button>}<div className="mt-3 flex flex-wrap gap-2"><Link href={`/trainer/tabellone/${day.iso}?cliente=${clientId}`} className="rounded-xl border border-slate-200 px-3 py-2 text-xs font-semibold text-slate-600">🏆 Tabellone</Link><button type="button" onClick={() => setDayMenuOpen(dayMenuOpen === day.iso ? null : day.iso)} className="rounded-xl border border-slate-200 px-3 py-2 text-xs font-semibold text-slate-600">Altre azioni ⋯</button>{dayMenuOpen === day.iso && <button type="button" onClick={() => { copySessionToClipboard(a); setDayMenuOpen(null); }} className="rounded-xl border border-slate-200 px-3 py-2 text-xs font-semibold">Copia sessione</button>}</div></> : <div className="flex min-h-64 flex-col items-center justify-center rounded-2xl border border-dashed border-slate-300 bg-slate-50 p-5 text-center"><span className="mb-2 grid h-12 w-12 place-items-center rounded-2xl bg-lime-100 text-2xl text-lime-700">+</span><h3 className="font-bold">Nessuna sessione</h3><p className="mt-1 text-sm text-slate-500">Aggiungi l’allenamento di {clientName} per questo giorno.</p><button type="button" onClick={() => setEditingDate(day.iso)} className="mt-4 rounded-xl bg-lime-400 px-4 py-2.5 text-sm font-bold">Crea allenamento</button></div>}</aside>; })()}
+          {(() => { const day = days.find((d) => d.iso === selectedDate) || days[0]; const a = assignments[day.iso]; return <aside id="client-day-details" className={`rounded-3xl border border-slate-200 bg-white p-4 shadow-sm sm:p-5 ${detailsOpen ? "" : "hidden xl:block"}`}><div className="mb-4 flex items-start justify-between border-b border-slate-100 pb-4"><div><p className="text-xs font-bold uppercase tracking-wide text-slate-500">{day.label}</p><h2 className="text-2xl font-bold text-slate-900">{day.dayNumber}/{day.month}</h2></div><button type="button" onClick={() => setEditingDate(day.iso)} className="rounded-xl bg-lime-400 px-3 py-2 text-sm font-bold text-slate-950">{a ? "Modifica" : "+ Sessione"}</button></div>
+            {a ? <><div className="mb-4 flex items-center gap-3"><div className="grid h-12 w-12 place-items-center rounded-2xl bg-violet-100 text-xl">✣</div><div className="min-w-0 flex-1"><h3 className="truncate text-xl font-bold">{a.title}</h3><p className="text-sm text-slate-500">{a.activity_type || "Allenamento"}</p></div><button type="button" onClick={() => copySessionToClipboard(a)} title="Copia sessione" className="rounded-xl border border-slate-200 p-2"><IconCopy className="h-4 w-4" /></button><button type="button" onClick={() => deleteDay(day)} title="Elimina sessione" className="rounded-xl border border-slate-200 p-2 text-red-600"><IconTrash className="h-4 w-4" /></button></div><SessionPanelBody title={a.title} activity={a.activity_type} blocks={a.blocks} />{(a.completed || Object.keys(a.client_scores || {}).length > 0) && <button type="button" onClick={() => setResultsDate(day.iso)} className="mt-3 w-full rounded-xl border border-emerald-200 bg-emerald-50 px-3 py-2 text-left text-sm font-semibold text-emerald-800">✓ {a.completed ? "Allenamento completato" : "Risultati inseriti"}{a.fatigue ? ` · fatica ${a.fatigue}/10` : ""} · Vedi risultati →</button>}<div className="mt-3 flex flex-wrap gap-2"><Link href={`/trainer/tabellone/${day.iso}?cliente=${clientId}`} className="rounded-xl border border-slate-200 px-3 py-2 text-xs font-semibold text-slate-600">🏆 Tabellone</Link><button type="button" onClick={() => setDayMenuOpen(dayMenuOpen === day.iso ? null : day.iso)} className="rounded-xl border border-slate-200 px-3 py-2 text-xs font-semibold text-slate-600">Altre azioni ⋯</button>{dayMenuOpen === day.iso && <button type="button" onClick={() => { copySessionToClipboard(a); setDayMenuOpen(null); }} className="rounded-xl border border-slate-200 px-3 py-2 text-xs font-semibold">Copia sessione</button>}</div></> : <div className="flex min-h-64 flex-col items-center justify-center rounded-2xl border border-dashed border-slate-300 bg-slate-50 p-5 text-center"><span className="mb-2 grid h-12 w-12 place-items-center rounded-2xl bg-lime-100 text-2xl text-lime-700">+</span><h3 className="font-bold">Nessuna sessione</h3><p className="mt-1 text-sm text-slate-500">Aggiungi l’allenamento di {clientName} per questo giorno.</p><button type="button" onClick={() => setEditingDate(day.iso)} className="mt-4 rounded-xl bg-lime-400 px-4 py-2.5 text-sm font-bold">Crea allenamento</button></div>}</aside>; })()}
         </div>
       )}
 
@@ -830,7 +820,9 @@ export default function WeekCalendar({
           date={editingDate}
           contextLabel={`Scheda cliente · ${clientName}`}
           initial={
-            assignments[editingDate]
+            assistantDraft?.date === editingDate
+              ? assistantDraft.draft
+              : assignments[editingDate]
               ? {
                   title: assignments[editingDate].title,
                   blocks: assignments[editingDate].blocks,
@@ -840,12 +832,22 @@ export default function WeekCalendar({
               ? { title: clipboard.title, blocks: clipboard.blocks, activityType: clipboard.activityType }
               : { title: "", blocks: [], activityType: null }
           }
-          onCancel={() => setEditingDate(null)}
+          onCancel={() => { setEditingDate(null); setAssistantDraft(null); }}
           onSave={handleSave}
           onDelete={assignments[editingDate] ? handleDelete : undefined}
           saving={saving}
         />
       )}
+
+      {assistantOpen && <ProgramAssistantPanel
+        clientId={clientId}
+        trainerId={trainerId}
+        clientName={clientName}
+        onClose={() => setAssistantOpen(false)}
+        onChoose={openAssistantDraft}
+        onApprove={approveProgram}
+        onPlan={planProgram}
+      />}
 
       {showTemplatePrompt && (
         <div className="fixed inset-0 bg-black/40 flex items-center justify-center z-[60] p-4">

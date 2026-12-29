@@ -7,6 +7,9 @@ import {
   type ProgramSession,
 } from "@/lib/crossfitOpenMonth1";
 import { createClient } from "@/lib/supabase/client";
+import SessionPanelBody from "@/components/SessionPanelBody";
+import { sectionsToBlocks } from "@/lib/sectionBlocks";
+import { DOMAINS, DOMAIN_ORDER, buildDomain, domainCodes, domainOfSession, domainLabelOfSession } from "@/lib/domains";
 
 const weekdayNames = ["LUN", "MAR", "MER", "GIO", "VEN", "SAB", "DOM"];
 
@@ -15,16 +18,12 @@ function dateKey(date: Date) {
 }
 
 function domainStyle(domain: string) {
-  if (domain.startsWith("M")) return "border-amber-200 bg-amber-50 text-amber-950";
-  if (domain.startsWith("G")) return "border-yellow-200 bg-yellow-50 text-yellow-950";
-  if (domain.includes("Triple")) return "border-emerald-200 bg-emerald-50 text-emerald-950";
-  return "border-sky-200 bg-sky-50 text-sky-950";
+  return DOMAINS[domainOfSession(domain)].light;
 }
 
 function domainIcon(domain: string) {
-  if (domain.startsWith("M")) return "◉";
-  if (domain.startsWith("G")) return "◒";
-  return "✣";
+  const codes = domainCodes(domain);
+  return codes.length > 1 ? "✦" : codes[0] || "•";
 }
 
 function getWeekDays(week: number) {
@@ -56,13 +55,27 @@ export default function ProgrammazioneWorkspace({ trainerId, initialCycle, initi
   const [cycleId, setCycleId] = useState<string | null>(initialCycle?.id || null);
   const [cycleTitle, setCycleTitle] = useState(initialCycle?.title || crossfitOpenMonth1.title);
   const [cycleSubtitle, setCycleSubtitle] = useState(initialCycle?.subtitle || crossfitOpenMonth1.subtitle);
-  const [cycleGoals] = useState(initialCycle?.goals || crossfitOpenMonth1.goals);
+  const [cycleGoals, setCycleGoals] = useState<{ label: string; done: boolean }[]>(initialCycle?.goals || crossfitOpenMonth1.goals);
+  const [editingGoals, setEditingGoals] = useState(false);
+
+  // Obiettivi del ciclo: spunta, modifica, aggiungi, elimina. Salvati in training_cycles.goals.
+  async function persistGoals(next: { label: string; done: boolean }[]) {
+    setCycleGoals(next);
+    if (!cycleId) {
+      setNotice("Obiettivi aggiornati nell’anteprima: salva il ciclo per conservarli.");
+      return;
+    }
+    const clean = next.filter((g) => g.label.trim());
+    const { error } = await supabase.from("training_cycles").update({ goals: clean, updated_at: new Date().toISOString() }).eq("id", cycleId).eq("trainer_id", trainerId);
+    setNotice(error ? `Obiettivi non salvati: ${error.message}` : "Obiettivi salvati.");
+  }
   const [savedSessionIds, setSavedSessionIds] = useState<Set<string>>(() => new Set(initialSessions?.map((session) => session.id) || []));
   const [selectedId, setSelectedId] = useState(initialSessions?.[0]?.id || crossfitOpenMonth1.sessions[0].id);
   const [mainTab, setMainTab] = useState("Calendario");
   const [panelTab, setPanelTab] = useState("Allenamento");
   const [editing, setEditing] = useState(false);
   const [draftTitle, setDraftTitle] = useState("");
+  const [draftCodes, setDraftCodes] = useState<string[]>([]);
   const [draftSections, setDraftSections] = useState<ProgramSection[]>([]);
   const [note, setNote] = useState(initialCycle?.notes || "");
   const [sessionNote, setSessionNote] = useState("");
@@ -90,6 +103,7 @@ export default function ProgrammazioneWorkspace({ trainerId, initialCycle, initi
     setSelectedId(session.id);
     setPanelTab("Allenamento");
     setDraftTitle(session.title);
+    setDraftCodes(domainCodes(session.domain));
     setDraftSections(session.sections.map((section) => ({ ...section, lines: [...section.lines] })));
     setEditing(true);
     setNotice("");
@@ -97,12 +111,12 @@ export default function ProgrammazioneWorkspace({ trainerId, initialCycle, initi
 
   async function saveSession() {
     if (!selected) return;
-    const updated = { ...selected, title: draftTitle.trim() || selected.title, sections: draftSections };
+    const updated = { ...selected, title: draftTitle.trim() || selected.title, domain: draftCodes.length ? buildDomain(draftCodes) : selected.domain, sections: draftSections };
     setSaving(true);
     if (cycleId) {
       const alreadySaved = savedSessionIds.has(selected.id);
       const result = alreadySaved
-        ? await supabase.from("training_sessions").update({ title: updated.title, sections: updated.sections, notes: updated.notes || "", updated_at: new Date().toISOString() }).eq("id", selected.id).eq("cycle_id", cycleId).eq("trainer_id", trainerId)
+        ? await supabase.from("training_sessions").update({ title: updated.title, domain: updated.domain, sections: updated.sections, notes: updated.notes || "", updated_at: new Date().toISOString() }).eq("id", selected.id).eq("cycle_id", cycleId).eq("trainer_id", trainerId)
         : await supabase.from("training_sessions").insert({ cycle_id: cycleId, trainer_id: trainerId, session_date: updated.date, week_number: updated.week, domain: updated.domain, title: updated.title, duration: updated.duration, notes: updated.notes || "", sections: updated.sections }).select("id").single();
       if (result.error) {
         setSaving(false);
@@ -234,7 +248,6 @@ export default function ProgrammazioneWorkspace({ trainerId, initialCycle, initi
   }
 
   const mainTabs = ["Calendario", "Panoramica", "Progressione", "Note"];
-  const navTabs = ["Programmi", "Cicli", "Template", "Archivio"];
 
   return (
     <div className="space-y-4 pb-8">
@@ -251,15 +264,6 @@ export default function ProgrammazioneWorkspace({ trainerId, initialCycle, initi
           <button type="button" className="btn-secondary !rounded-xl !px-3 !py-2" aria-label="Notifiche">♧</button>
         </div>
       </header>
-
-      <nav aria-label="Sezioni programmazione" className="flex w-full max-w-xl gap-1 overflow-x-auto rounded-2xl border border-gray-200 bg-white p-1.5 shadow-sm">
-        {navTabs.map((tab) => (
-          <button key={tab} type="button" onClick={() => tab === "Programmi" ? setNotice("") : setNotice(`La sezione “${tab}” verrà collegata dopo il calendario del ciclo.`)}
-            className={`min-w-[88px] rounded-xl px-4 py-2 text-sm font-semibold transition ${tab === "Programmi" ? "bg-brand text-brand-dark" : "text-gray-500 hover:bg-gray-50"}`}>
-            {tab}
-          </button>
-        ))}
-      </nav>
 
       <div className="grid items-start gap-4 2xl:grid-cols-[minmax(0,1fr)_340px]">
         <main className="min-w-0 space-y-3">
@@ -315,7 +319,7 @@ export default function ProgrammazioneWorkspace({ trainerId, initialCycle, initi
                             className={`h-[174px] w-full overflow-hidden rounded-xl border p-2 text-left transition hover:shadow-md ${domainStyle(session.domain)} ${session.id === selectedId ? "outline outline-2 outline-lime-400 outline-offset-1" : ""}`}>
                             <span className="mb-1 inline-flex h-6 w-6 items-center justify-center rounded-lg bg-white/70 text-sm font-black">{domainIcon(session.domain)}</span>
                             <p className="line-clamp-2 text-xs font-extrabold leading-tight sm:text-sm">{session.title}</p>
-                            <p className="mt-1 truncate text-[10px] font-semibold opacity-75 sm:text-xs">{session.domain}</p>
+                            <p className="mt-1 truncate text-[10px] font-semibold opacity-75 sm:text-xs">{domainLabelOfSession(session.domain)}</p>
                             <ul className="mt-2 space-y-0.5 overflow-hidden text-[10px] leading-snug sm:text-[11px]">
                               {session.sections.slice(0, 3).map((section) => <li key={section.title} className="truncate">· {section.title}</li>)}
                             </ul>
@@ -338,17 +342,25 @@ export default function ProgrammazioneWorkspace({ trainerId, initialCycle, initi
                 {!cycleId && <p className="mt-2 text-xs text-gray-500">Salva il ciclo per conservare anche queste note.</p>}
               </div>
             ) : (
-              <ProgramOverview tab={mainTab} week={week} onSelectWeek={changeWeek} />
+              <ProgramOverview tab={mainTab} week={week} onSelectWeek={changeWeek} goals={cycleGoals} />
             )}
           </section>
 
           {mainTab === "Calendario" && (
             <div className="grid gap-3 lg:grid-cols-3">
               <section className="card !p-4">
-                <h3 className="flex items-center gap-2 font-bold"><span>◎</span> Obiettivi del ciclo</h3>
+                <h3 className="flex items-center gap-2 font-bold"><span>◎</span> Obiettivi del ciclo<button type="button" onClick={() => { if (editingGoals) setCycleGoals((g) => g.filter((x) => x.label.trim())); setEditingGoals(!editingGoals); }} className="ml-auto rounded-lg px-2 py-0.5 text-xs font-semibold text-gray-500 hover:bg-gray-100">{editingGoals ? "Fine" : "Modifica"}</button></h3>
+                {editingGoals ? (
+                  <div className="mt-3 space-y-2">
+                    {cycleGoals.map((goal, gi) => <div key={gi} className="flex items-center gap-1.5"><input aria-label={`Obiettivo ${gi + 1}`} className="input !px-2 !py-1.5 text-xs" value={goal.label} onChange={(e) => setCycleGoals((g) => g.map((x, k) => k === gi ? { ...x, label: e.target.value } : x))} onBlur={() => persistGoals(cycleGoals)} /><button type="button" aria-label="Elimina obiettivo" onClick={() => persistGoals(cycleGoals.filter((_, k) => k !== gi))} className="rounded px-1.5 py-1 text-xs text-red-600 hover:bg-red-50">✕</button></div>)}
+                    <button type="button" onClick={() => setCycleGoals((g) => [...g, { label: "", done: false }])} className="btn-secondary !rounded-lg !px-3 !py-1.5 text-xs">+ Obiettivo</button>
+                  </div>
+                ) : (
                 <ul className="mt-3 space-y-2 text-xs sm:text-sm">
-                  {cycleGoals.map((goal) => <li key={goal.label} className="flex items-start gap-2 text-gray-700"><span className={`mt-0.5 inline-flex h-4 w-4 shrink-0 items-center justify-center rounded border text-[10px] ${goal.done ? "border-lime-400 bg-lime-300 text-gray-900" : "border-gray-300 bg-white"}`}>{goal.done ? "✓" : ""}</span>{goal.label}</li>)}
+                  {cycleGoals.map((goal, gi) => <li key={gi}><button type="button" aria-pressed={goal.done} onClick={() => persistGoals(cycleGoals.map((x, k) => k === gi ? { ...x, done: !x.done } : x))} className="flex w-full items-start gap-2 text-left text-gray-700"><span className={`mt-0.5 inline-flex h-4 w-4 shrink-0 items-center justify-center rounded border text-[10px] ${goal.done ? "border-lime-400 bg-lime-300 text-gray-900" : "border-gray-300 bg-white"}`}>{goal.done ? "✓" : ""}</span>{goal.label}</button></li>)}
+                  {cycleGoals.length === 0 && <li className="text-gray-400">Nessun obiettivo. Usa Modifica per aggiungerne.</li>}
                 </ul>
+                )}
               </section>
               <section className="card !p-4">
                 <h3 className="font-bold">↗ Volume settimanale <span className="text-xs font-normal text-gray-500">(Settimana {week})</span></h3>
@@ -374,7 +386,7 @@ export default function ProgrammazioneWorkspace({ trainerId, initialCycle, initi
                   <p className="text-xs font-semibold text-gray-500">{new Date(`${selected.date}T12:00:00Z`).toLocaleDateString("it-IT", { weekday: "long", day: "numeric", month: "short", timeZone: "UTC" })}</p>
                   <div className="mt-1 flex items-center gap-2">
                     <span className={`flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border text-lg ${domainStyle(selected.domain)}`}>{domainIcon(selected.domain)}</span>
-                    <div className="min-w-0"><h2 className="truncate text-lg font-bold">{selected.title}</h2><p className="text-xs text-gray-500">{selected.domain} · {selected.duration}</p></div>
+                    <div className="min-w-0"><h2 className="truncate text-lg font-bold">{selected.title}</h2><p className="text-xs text-gray-500">{domainLabelOfSession(selected.domain)} · {selected.duration}</p></div>
                   </div>
                 </div>
                 <button type="button" onClick={() => setSelectedId("")} className="rounded-lg px-2 py-1 text-xl leading-none text-gray-500 hover:bg-gray-100" aria-label="Chiudi dettaglio">×</button>
@@ -388,6 +400,16 @@ export default function ProgrammazioneWorkspace({ trainerId, initialCycle, initi
                 editing ? (
                   <div className="mt-3 max-h-[58vh] space-y-3 overflow-y-auto pr-1">
                     <label className="block text-xs font-semibold">Nome sessione<input className="input mt-1 !py-2" value={draftTitle} onChange={(event) => setDraftTitle(event.target.value)} /></label>
+                    <div>
+                      <p className="text-xs font-semibold">Dominio (anche combinati)</p>
+                      <div className="mt-1 flex flex-wrap gap-1.5">
+                        {DOMAIN_ORDER.filter((k) => k !== "multi").map((k) => {
+                          const d = DOMAINS[k];
+                          const on = draftCodes.includes(d.code);
+                          return <button type="button" key={k} aria-pressed={on} onClick={() => setDraftCodes((cur) => on ? cur.filter((c) => c !== d.code) : [...cur, d.code])} className={`rounded-full border px-2.5 py-1 text-[11px] font-bold ${on ? d.light : "border-gray-200 bg-white text-gray-500"}`}>{d.label}</button>;
+                        })}
+                      </div>
+                    </div>
                     {draftSections.map((section, index) => <div key={`${selected.id}-${index}`} className="rounded-xl border border-gray-200 p-3">
                       <div className="grid grid-cols-[minmax(0,1fr)_74px] gap-2"><input aria-label="Nome sezione" className="input !px-2 !py-2 text-xs" value={section.title} onChange={(event) => updateSection(index, { title: event.target.value })} /><input aria-label="Durata sezione" className="input !px-2 !py-2 text-xs" value={section.duration} onChange={(event) => updateSection(index, { duration: event.target.value })} /></div>
                       <textarea aria-label="Esercizi della sezione" className="input mt-2 min-h-24 !px-2 !py-2 text-xs" value={section.lines.join("\n")} onChange={(event) => updateSection(index, { lines: event.target.value.split("\n") })} />
@@ -397,12 +419,7 @@ export default function ProgrammazioneWorkspace({ trainerId, initialCycle, initi
                   </div>
                 ) : (
                   <div className="mt-3 space-y-2.5">
-                    <div className="max-h-[56vh] space-y-2.5 overflow-y-auto pr-1">
-                      {selected.sections.map((section, index) => <section key={`${selected.id}-${section.title}-${index}`} className={`rounded-xl border-l-4 border border-gray-200 bg-white p-3 ${index === 0 ? "border-l-violet-500" : index === selected.sections.length - 1 ? "border-l-emerald-500" : "border-l-amber-400"}`}>
-                        <div className="flex items-center justify-between gap-2"><h3 className="text-sm font-bold">{section.title}</h3><span className="shrink-0 rounded-lg bg-gray-100 px-2 py-1 text-[10px] font-semibold text-gray-600">{section.duration}</span></div>
-                        {section.lines.length > 0 && <ul className="mt-2 space-y-1 text-xs leading-relaxed text-gray-700">{section.lines.map((line, lineIndex) => <li key={`${line}-${lineIndex}`}>• {line}</li>)}</ul>}
-                      </section>)}
-                    </div>
+                    <div className="max-h-[62vh] overflow-y-auto pr-1"><SessionPanelBody title={selected.title} activity={domainLabelOfSession(selected.domain)} blocks={sectionsToBlocks(selected.sections)} /></div>
                     <button type="button" onClick={() => startEditing(selected)} className="btn-primary w-full !rounded-xl !py-2.5 text-sm">✎ Modifica sessione</button>
                   </div>
                 )
@@ -420,21 +437,23 @@ export default function ProgrammazioneWorkspace({ trainerId, initialCycle, initi
 }
 
 function VolumeSummary({ sessions }: { sessions: ProgramSession[] }) {
-  const counts = [
-    { label: "Forza", color: "bg-sky-500", count: sessions.filter((session) => session.domain.includes("W")).length },
-    { label: "Ginnastica", color: "bg-amber-400", count: sessions.filter((session) => session.domain.includes("G")).length },
-    { label: "Metcon", color: "bg-violet-500", count: sessions.filter((session) => session.title.toLowerCase().includes("clean") || session.title.toLowerCase().includes("snatch") || session.title.toLowerCase().includes("thruster")).length },
-  ];
-  return <div className="mt-3 space-y-2.5">{counts.map((item) => {
+  // Conteggio reale per dominio: una seduta multidominio conta in ogni suo dominio.
+  const counts = DOMAIN_ORDER.filter((k) => k !== "multi").map((k) => ({
+    key: k,
+    label: DOMAINS[k].label,
+    bar: DOMAINS[k].bar,
+    count: sessions.filter((session) => domainCodes(session.domain).includes(DOMAINS[k].code)).length,
+  })).filter((item) => item.count > 0);
+  return <div className="mt-3 space-y-2.5">{counts.length === 0 && <p className="text-xs text-gray-500">Nessun dominio assegnato.</p>}{counts.map((item) => {
     const percent = sessions.length ? Math.round((item.count / sessions.length) * 100) : 0;
-    return <div key={item.label} className="grid grid-cols-[68px_minmax(0,1fr)_34px] items-center gap-2 text-xs"><span className="text-gray-600">{item.label}</span><div className="h-2 rounded-full bg-gray-100"><div className={`h-2 rounded-full ${item.color}`} style={{ width: `${Math.max(8, percent)}%` }} /></div><strong>{percent}%</strong></div>;
+    return <div key={item.key} className="grid grid-cols-[84px_minmax(0,1fr)_34px] items-center gap-2 text-xs"><span className="truncate text-gray-600">{item.label}</span><div className="h-2 rounded-full bg-gray-100"><div className={`h-2 rounded-full ${item.bar}`} style={{ width: `${Math.max(8, percent)}%` }} /></div><strong>{item.count}</strong></div>;
   })}<p className="pt-1 text-xs text-gray-500">{sessions.length} sessioni · settimana {sessions[0]?.week ?? "—"}</p></div>;
 }
 
-function ProgramOverview({ tab, week, onSelectWeek }: { tab: string; week: number; onSelectWeek: (week: number) => void }) {
+function ProgramOverview({ tab, week, onSelectWeek, goals }: { tab: string; week: number; onSelectWeek: (week: number) => void; goals: { label: string; done: boolean }[] }) {
   if (tab === "Panoramica") return (
     <div className="grid gap-3 py-2 md:grid-cols-2">
-      <div className="rounded-2xl border border-gray-200 bg-gray-50 p-4"><h3 className="font-bold">Obiettivi del ciclo</h3><ul className="mt-3 space-y-2 text-sm text-gray-700">{crossfitOpenMonth1.goals.map((goal) => <li key={goal.label}>{goal.done ? "✓" : "○"}　{goal.label}</li>)}</ul></div>
+      <div className="rounded-2xl border border-gray-200 bg-gray-50 p-4"><h3 className="font-bold">Obiettivi del ciclo</h3><ul className="mt-3 space-y-2 text-sm text-gray-700">{goals.map((goal, gi) => <li key={gi}>{goal.done ? "✓" : "○"}　{goal.label}</li>)}</ul></div>
       <div className="rounded-2xl border border-gray-200 bg-gray-50 p-4"><h3 className="font-bold">Struttura</h3><p className="mt-3 text-sm text-gray-600">Quattro settimane di preparazione, tre sessioni a settimana, con lavoro di forza, ginnastica e condizionamento.</p><p className="mt-3 text-sm font-semibold">12 sessioni · 60–70 minuti</p></div>
     </div>
   );

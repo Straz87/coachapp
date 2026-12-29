@@ -9,6 +9,8 @@ import {
   timerRestSeconds,
   totalTimerSeconds,
   formatClock,
+  isEmomLike,
+  isIntervalLike,
 } from "@/lib/workoutTypes";
 import { playBeep, unlockAudioContext } from "@/lib/audio";
 
@@ -65,8 +67,8 @@ export default function WorkoutTimer({
   // precompilare il punteggio "Giri e ripetizioni").
   onComplete?: (roundsBySet: number[][]) => void;
 }) {
-  const isTabata = timer.type === "TABATA";
-  const isEmom = timer.type === "EMOM";
+  const isTabata = isIntervalLike(timer.type);
+  const isEmom = isEmomLike(timer.type);
   const isAmrap = timer.type === "AMRAP";
   const isCountUp = timer.type === "FOR_TIME";
 

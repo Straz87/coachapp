@@ -6,8 +6,9 @@ import { usePathname, useRouter } from "next/navigation";
 import { createClient } from "@/lib/supabase/client";
 import NotificationBell from "@/components/NotificationBell";
 import PushSubscribeButton from "@/components/PushSubscribeButton";
+import { NavIcon } from "@/components/NavIcons";
 
-type NavItem = { href: string; label: string; icon: string; short?: string; section?: string };
+type NavItem = { href: string; label: string; icon: string; short?: string; section?: string; iconKey?: string; badge?: number };
 
 export default function SideNav({
   items,
@@ -30,6 +31,8 @@ export default function SideNav({
   const [open, setOpen] = useState(false);
   const [moreOpen, setMoreOpen] = useState(false);
   const barList = barItems ?? items;
+  // Tema scuro "neon": solo la dashboard del trainer. Tutto il resto resta chiaro.
+  const dark = !!isTrainer && pathname === "/trainer";
   const moreActive = (moreItems || []).some(
     (m) => pathname === m.href || pathname.startsWith(m.href + "/")
   );
@@ -121,7 +124,7 @@ export default function SideNav({
   return (
     <>
       {/* Barra in alto visibile solo su mobile: apre il menu */}
-      <div className="md:hidden sticky top-0 z-30 flex items-center gap-3 border-b border-gray-200 bg-white/95 px-4 py-3 backdrop-blur-xl">
+      <div className={`md:hidden sticky top-0 z-30 flex items-center gap-3 border-b px-4 py-3 backdrop-blur-xl ${dark ? "border-white/10 bg-[#070b12]/95 text-white" : "border-gray-200 bg-white/95"}`}>
         <button
           onClick={() => setOpen(true)}
           aria-label="Apri menu"
@@ -217,11 +220,13 @@ export default function SideNav({
       )}
 
       <nav
-        className={`fixed left-0 top-0 z-50 flex min-h-screen w-[min(84vw,19rem)] shrink-0 flex-col border-r border-gray-200 bg-white shadow-2xl transition-transform duration-200 md:sticky md:h-screen md:min-h-0 md:w-[17rem] md:overflow-y-auto md:shadow-[8px_0_30px_rgba(20,32,54,.035)] md:translate-x-0 ${
+        className={`fixed left-0 top-0 z-50 flex min-h-screen w-[min(84vw,19rem)] shrink-0 flex-col border-r shadow-2xl transition-transform duration-200 md:sticky md:h-screen md:min-h-0 md:w-[17rem] md:overflow-y-auto md:translate-x-0 ${
+          dark ? "border-white/10 bg-[#080d15] text-white md:shadow-none" : "border-gray-200 bg-white md:shadow-[8px_0_30px_rgba(20,32,54,.035)]"
+        } ${
           open ? "translate-x-0" : "-translate-x-full"
         }`}
       >
-        <div className="flex items-center justify-between gap-2 border-b border-gray-100 px-5 py-5">
+        <div className={`flex items-center justify-between gap-2 border-b px-5 py-5 ${dark ? "border-white/10" : "border-gray-100"}`}>
           <span className="flex items-center gap-2.5"><img src="/logo-mark.svg" alt="" className="h-8 w-8 shrink-0" /><span className="leading-tight"><strong className="block text-[15px] font-black tracking-tight">HYBRIDMETHOD</strong><span className="text-xs font-semibold text-lime-600">Coach workspace</span></span></span>
           <div className="hidden md:block">{trainerId && showDesktopBell && <NotificationBell trainerId={trainerId} />}</div>
           <button
@@ -243,29 +248,41 @@ export default function SideNav({
                   href={item.href}
                   prefetch={false}
                   onClick={() => setOpen(false)}
+                  aria-current={active ? "page" : undefined}
                   className={`group flex items-center gap-3 rounded-xl px-3 py-2.5 text-sm font-semibold transition ${
-                    active ? "bg-brand text-brand-dark shadow-sm" : "text-gray-600 hover:bg-gray-50 hover:text-gray-950"
+                    dark
+                      ? active
+                        ? "border border-brand bg-brand/15 text-white shadow-[0_0_0_1px_rgba(183,246,0,.25),0_0_18px_rgba(183,246,0,.18)]"
+                        : "border border-transparent text-slate-300 hover:bg-white/5 hover:text-white"
+                      : active
+                        ? "bg-brand text-brand-dark shadow-sm"
+                        : "text-gray-600 hover:bg-gray-50 hover:text-gray-950"
                   }`}
                 >
-                  <span className={`flex h-8 w-8 shrink-0 items-center justify-center rounded-lg text-base ${active ? "bg-white/55" : "bg-gray-50 group-hover:bg-white"}`}>{item.icon}</span>
-                  {item.label}
+                  {item.iconKey ? (
+                    <span className={`flex h-8 w-8 shrink-0 items-center justify-center ${dark ? (active ? "text-brand" : "text-slate-400 group-hover:text-white") : ""}`}><NavIcon name={item.iconKey} /></span>
+                  ) : (
+                    <span className={`flex h-8 w-8 shrink-0 items-center justify-center rounded-lg text-base ${active ? "bg-white/55" : "bg-gray-50 group-hover:bg-white"}`}>{item.icon}</span>
+                  )}
+                  <span className="flex-1">{item.label}</span>
+                  {!!item.badge && item.badge > 0 && <span className="min-w-[1.4rem] rounded-full bg-brand px-1.5 py-0.5 text-center text-[11px] font-extrabold text-brand-dark">{item.badge > 99 ? "99+" : item.badge}</span>}
                 </Link>
               </li>
             );
           })}
         </ul>
 
-        <div className="space-y-2 border-t border-gray-100 px-3 py-4">
-          <div className="mx-1 mb-3 flex items-center gap-3 rounded-2xl bg-gray-50 p-3">
+        <div className={`space-y-2 border-t px-3 py-4 ${dark ? "border-white/10" : "border-gray-100"}`}>
+          <div className={`mx-1 mb-3 flex items-center gap-3 rounded-2xl p-3 ${dark ? "bg-white/5" : "bg-gray-50"}`}>
             <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-gray-900 text-sm font-bold text-white">{fullName.trim().split(/\s+/).slice(0, 2).map((part) => part[0]).join("").toUpperCase()}</span>
-            <div className="min-w-0"><p className="truncate text-sm font-bold text-gray-900">{fullName}</p><p className="text-[11px] text-gray-500">{isTrainer ? "Coach" : "Atleta"}</p></div>
+            <div className="min-w-0"><p className={`truncate text-sm font-bold ${dark ? "text-white" : "text-gray-900"}`}>{fullName}</p><p className={`text-[11px] ${dark ? "text-slate-400" : "text-gray-500"}`}>{isTrainer ? "Coach" : "Atleta"}</p></div>
           </div>
           <PushSubscribeButton />
           {isTrainer && (
             <button
               onClick={handleImpersonate}
               disabled={impersonating}
-              className="w-full text-left px-3 py-2 text-sm text-gray-500 hover:text-gray-800"
+              className={`w-full text-left px-3 py-2 text-sm ${dark ? "text-slate-400 hover:text-white" : "text-gray-500 hover:text-gray-800"}`}
             >
               🧪 {impersonating ? "Attivazione…" : "Vista cliente (PROVA)"}
             </button>
@@ -280,7 +297,7 @@ export default function SideNav({
           )}
           <button
             onClick={handleLogout}
-            className="w-full text-left px-3 py-2 text-sm text-gray-500 hover:text-gray-800"
+            className={`w-full text-left px-3 py-2 text-sm ${dark ? "text-slate-400 hover:text-white" : "text-gray-500 hover:text-gray-800"}`}
           >
             Esci
           </button>

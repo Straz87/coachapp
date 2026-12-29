@@ -2,8 +2,10 @@
 
 import { useState } from "react";
 import { createClient } from "@/lib/supabase/client";
+import SessionPanelBody from "@/components/SessionPanelBody";
 import WorkoutEditorPanel, { WorkoutDraft } from "@/components/WorkoutEditorPanel";
 import { Block } from "@/lib/workoutTypes";
+import { ensureBlockIds } from "@/lib/workoutTypes";
 
 type ProgramDay = {
   dayNumber: number;
@@ -44,7 +46,7 @@ export default function ProgramDayEditor({
         trainer_id: trainerId,
         day_number: editingDay,
         title: draft.title,
-        blocks: draft.blocks,
+        blocks: ensureBlockIds(draft.blocks),
         activity_type: draft.activityType ?? null,
       },
       { onConflict: "program_id,day_number" }
@@ -55,7 +57,7 @@ export default function ProgramDayEditor({
       [editingDay]: {
         dayNumber: editingDay,
         title: draft.title,
-        blocks: draft.blocks,
+        blocks: ensureBlockIds(draft.blocks),
         activityType: draft.activityType ?? null,
       },
     }));
@@ -82,8 +84,8 @@ export default function ProgramDayEditor({
         {dayNumbers.map((n) => {
           const day = days[n];
           return (
+            <div key={n} className="space-y-1">
             <button
-              key={n}
               onClick={() => setEditingDay(n)}
               className="w-full flex items-center justify-between text-left card hover:bg-gray-50"
             >
@@ -99,6 +101,13 @@ export default function ProgramDayEditor({
                 </span>
               )}
             </button>
+            {day && day.blocks.length > 0 && (
+              <details className="card !p-0">
+                <summary className="cursor-pointer list-none px-4 py-2 text-xs font-bold text-gray-600">▸ Panoramica del giorno</summary>
+                <div className="border-t border-gray-100 p-4"><SessionPanelBody title={day.title} activity={day.activityType} blocks={day.blocks} /></div>
+              </details>
+            )}
+            </div>
           );
         })}
       </div>

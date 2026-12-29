@@ -19,7 +19,7 @@ export default function PublicSignupForm({
   plans?: Plan[];
 }) {
   const [plan, setPlan] = useState<Plan["id"] | null>(plans[0]?.id ?? null);
-  const [form, setForm] = useState({ fullName: "", email: "", password: "" });
+  const [form, setForm] = useState({ fullName: "", email: "", password: "", website: "" });
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -61,6 +61,10 @@ export default function PublicSignupForm({
 
   return (
     <form onSubmit={handleSubmit} className="space-y-4">
+      {/* campo trappola anti-bot: invisibile e fuori dal flusso per le persone */}
+      <div aria-hidden="true" style={{ position: "absolute", left: "-10000px", width: 1, height: 1, overflow: "hidden" }}>
+        <label>Sito web<input type="text" name="website" tabIndex={-1} autoComplete="off" value={form.website} onChange={(e) => setForm({ ...form, website: e.target.value })} /></label>
+      </div>
       {plans.length > 0 && (
         <div className="space-y-2">
           <p className="text-sm font-medium">{plans.length > 1 ? "Scegli come pagare" : "Il tuo piano"}</p>
