@@ -69,7 +69,7 @@ export default async function ProgrammaDetailPage({ params }: { params: { id: st
 
   return (
     <div className="max-w-3xl">
-      <Link href="/trainer/programmi" className="text-sm text-gray-500 hover:underline">
+      <Link href="/trainer/programmazione?ctx=programma" className="text-sm text-gray-500 hover:underline">
         ← Torna ai programmi
       </Link>
       <h1 className="text-2xl font-bold mt-1 mb-1">{program.name}</h1>
