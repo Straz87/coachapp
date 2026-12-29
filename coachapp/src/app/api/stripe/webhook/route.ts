@@ -3,6 +3,8 @@ import { getStripe } from "@/lib/stripe";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { sendPushToProfile } from "@/lib/push";
 import type Stripe from "stripe";
+import { claimStripeEvent, markStripeRefund, paymentFromInvoice, paymentFromSession, recordStripePayment, releaseStripeEvent } from "@/lib/paymentLedger";
+import { todayRome } from "@/lib/businessData";
 
 // POST /api/stripe/webhook
 // Riceve gli eventi da Stripe (nessuna sessione utente: l'autenticazione
@@ -93,6 +95,17 @@ async function notifyClient(
   await sendPushToProfile(client.profile_id, { title, body, url: "/cliente" });
 }
 
+// Chi ha pagato: cliente + trainer. Per le fatture cerca per abbonamento, poi per customer Stripe.
+async function whoPaid(admin: ReturnType<typeof createAdminClient>, ref: { clientId?: string | null; subscriptionId?: string | null; customerId?: string | null }) {
+  let q = admin.from("clients").select("id, trainer_id");
+  if (ref.clientId) q = q.eq("id", ref.clientId);
+  else if (ref.subscriptionId) q = q.eq("stripe_subscription_id", ref.subscriptionId);
+  else if (ref.customerId) q = q.eq("stripe_customer_id", ref.customerId);
+  else return null;
+  const { data } = await q.limit(1).maybeSingle();
+  return data ? { trainer_id: data.trainer_id as string, client_id: data.id as string } : null;
+}
+
 export async function POST(request: Request) {
   const signature = request.headers.get("stripe-signature");
   const secret = process.env.STRIPE_WEBHOOK_SECRET;
@@ -114,6 +127,18 @@ export async function POST(request: Request) {
 
   const admin = createAdminClient();
 
+  // Idempotenza: Stripe puo' consegnare lo stesso evento piu' volte. Il primo lo "prenota", i successivi rispondono 200 senza rifare nulla
+  // (altrimenti un pagamento unico rinnoverebbe l'accesso due volte). Prima della migrazione 036 la tabella manca e si procede come prima.
+  let claimed = false;
+  try {
+    const claim = await claimStripeEvent(admin, event);
+    if (claim === "duplicate") return NextResponse.json({ received: true, duplicate: true });
+    claimed = claim === "recorded";
+  } catch (err: any) {
+    console.error("Prenotazione evento Stripe non riuscita:", err?.message);
+    return NextResponse.json({ error: "Errore interno" }, { status: 500 });
+  }
+
   try {
     switch (event.type) {
       case "checkout.session.completed": {
@@ -132,6 +157,17 @@ export async function POST(request: Request) {
         ) {
           // Pagamento unico: attiva il cliente per N mesi (rinnovo: parte dalla
           // scadenza se ancora nel futuro, altrimenti da oggi).
+          // Registro pagamenti: PRIMA la riga (idempotente), poi l'effetto. Se la riga esiste gia' il rinnovo e' gia' stato fatto.
+          const who = await whoPaid(admin, { clientId: session.metadata.client_id });
+          let chargeId: string | null = null;
+          if (session.payment_intent) {
+            try {
+              const pi = await stripe.paymentIntents.retrieve(session.payment_intent as string);
+              chargeId = typeof pi.latest_charge === "string" ? pi.latest_charge : (pi.latest_charge as any)?.id ?? null;
+            } catch { chargeId = null; }
+          }
+          const recorded = who ? await recordStripePayment(admin, paymentFromSession(session as any, who, chargeId, event.created)) : "unavailable";
+          if (recorded === "duplicate") break;
           const months = Math.max(1, Number(session.metadata.months) || 1);
           const { data: cur } = await admin
             .from("clients")
@@ -160,6 +196,8 @@ export async function POST(request: Request) {
       case "invoice.paid": {
         const invoice = event.data.object as Stripe.Invoice;
         if (invoice.subscription) {
+          const who = await whoPaid(admin, { subscriptionId: invoice.subscription as string, customerId: invoice.customer as string });
+          if (who) await recordStripePayment(admin, paymentFromInvoice(invoice as any, who, event.created));
           const subscription = await stripe.subscriptions.retrieve(invoice.subscription as string);
           await updateFromSubscription(admin, subscription);
           await admin
@@ -230,11 +268,18 @@ export async function POST(request: Request) {
         break;
       }
 
+      case "charge.refunded": {
+        const charge = event.data.object as Stripe.Charge;
+        await markStripeRefund(admin, charge.id, todayRome(new Date(event.created * 1000)));
+        break;
+      }
+
       default:
         break;
     }
   } catch (err: any) {
     console.error("Errore gestione webhook Stripe:", err?.message);
+    if (claimed) await releaseStripeEvent(admin, event.id).catch(() => {});
     return NextResponse.json({ error: "Errore interno" }, { status: 500 });
   }
 
