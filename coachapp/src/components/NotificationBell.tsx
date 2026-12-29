@@ -1,6 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import { useRouter } from "next/navigation";
 import { createClient } from "@/lib/supabase/client";
 import { IconBell } from "@/components/icons";
@@ -34,6 +35,9 @@ export default function NotificationBell({ trainerId }: { trainerId: string }) {
   const [items, setItems] = useState<Notification[]>([]);
   const [open, setOpen] = useState(false);
   const containerRef = useRef<HTMLDivElement>(null);
+  const buttonRef = useRef<HTMLButtonElement>(null);
+  const panelRef = useRef<HTMLDivElement>(null);
+  const [pos, setPos] = useState<{ top: number; left: number; width: number; maxHeight: number } | null>(null);
 
   const unreadCount = items.filter((n) => !n.read_at).length;
 
@@ -76,13 +80,46 @@ export default function NotificationBell({ trainerId }: { trainerId: string }) {
 
   useEffect(() => {
     function onClickOutside(e: MouseEvent) {
-      if (containerRef.current && !containerRef.current.contains(e.target as Node)) {
-        setOpen(false);
-      }
+      const t = e.target as Node;
+      if (containerRef.current?.contains(t) || panelRef.current?.contains(t)) return;
+      setOpen(false);
+    }
+    function onKey(e: KeyboardEvent) {
+      if (e.key === "Escape") setOpen(false);
     }
     document.addEventListener("mousedown", onClickOutside);
-    return () => document.removeEventListener("mousedown", onClickOutside);
+    document.addEventListener("keydown", onKey);
+    return () => {
+      document.removeEventListener("mousedown", onClickOutside);
+      document.removeEventListener("keydown", onKey);
+    };
   }, []);
+
+  // Il pannello è renderizzato nel body (portal) e posizionato in base al
+  // pulsante, così non viene tagliato dalla sidebar (overflow/transform) e
+  // resta sempre dentro lo schermo, su qualsiasi larghezza.
+  useEffect(() => {
+    if (!open) return;
+    function place() {
+      const btn = buttonRef.current;
+      if (!btn) return;
+      const r = btn.getBoundingClientRect();
+      const vw = window.innerWidth;
+      const vh = window.innerHeight;
+      const margin = 12;
+      const width = Math.min(340, vw - margin * 2);
+      const left = Math.max(margin, Math.min(r.left, vw - width - margin));
+      const top = Math.min(r.bottom + 8, vh - 120);
+      setPos({ top, left, width, maxHeight: Math.max(160, Math.min(480, vh - top - margin)) });
+    }
+    place();
+    window.addEventListener("resize", place);
+    window.addEventListener("scroll", place, true);
+    return () => {
+      window.removeEventListener("resize", place);
+      window.removeEventListener("scroll", place, true);
+    };
+  }, [open]);
 
   async function handleOpen() {
     const next = !open;
@@ -116,6 +153,7 @@ export default function NotificationBell({ trainerId }: { trainerId: string }) {
   return (
     <div className="relative" ref={containerRef}>
       <button
+        ref={buttonRef}
         onClick={handleOpen}
         aria-label="Notifiche"
         className="relative w-9 h-9 rounded-full bg-gray-100 hover:bg-gray-200 flex items-center justify-center text-gray-700"
@@ -128,10 +166,16 @@ export default function NotificationBell({ trainerId }: { trainerId: string }) {
         )}
       </button>
 
-      {open && (
-        <div className="fixed left-3 right-3 top-16 sm:absolute sm:left-0 sm:right-auto sm:top-auto sm:mt-2 sm:w-80 bg-white rounded-xl shadow-lg border border-gray-100 overflow-hidden z-50 text-left">
-          <div className="px-4 py-3 border-b border-gray-100 font-semibold text-sm">Notifiche</div>
-          <div className="max-h-96 overflow-y-auto">
+      {open && pos && createPortal(
+        <div
+          ref={panelRef}
+          role="dialog"
+          aria-label="Notifiche"
+          style={{ position: "fixed", top: pos.top, left: pos.left, width: pos.width, maxHeight: pos.maxHeight }}
+          className="flex flex-col bg-white rounded-xl shadow-2xl border border-gray-100 overflow-hidden z-[100] text-left text-gray-900"
+        >
+          <div className="px-4 py-3 border-b border-gray-100 font-semibold text-sm shrink-0">Notifiche</div>
+          <div className="min-h-0 flex-1 overflow-y-auto">
             {items.length === 0 && (
               <p className="px-4 py-6 text-xs text-gray-400 text-center">Nessuna notifica per ora</p>
             )}
@@ -171,7 +215,8 @@ export default function NotificationBell({ trainerId }: { trainerId: string }) {
               </button>
             ))}
           </div>
-        </div>
+        </div>,
+        document.body
       )}
     </div>
   );
