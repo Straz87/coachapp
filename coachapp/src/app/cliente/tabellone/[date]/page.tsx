@@ -56,7 +56,7 @@ export default async function TabellonePage({
 
     if (!groupWorkout) {
       return (
-        <div className="-m-4 md:-m-8 min-h-screen bg-gray-50 text-gray-900 p-4">
+        <div className="-mx-4 -mt-5 md:-mx-7 md:-my-8 xl:-mx-10 min-h-screen bg-gray-50 text-gray-900 p-4">
           <Link href={`/cliente/allenamento/${params.date}`} className="text-gray-500 text-sm">
             ← Torna alla scheda
           </Link>
@@ -100,7 +100,7 @@ export default async function TabellonePage({
 
   if (!myAssignment) {
     return (
-      <div className="-m-4 md:-m-8 min-h-screen bg-gray-50 text-gray-900 p-4">
+      <div className="-mx-4 -mt-5 md:-mx-7 md:-my-8 xl:-mx-10 min-h-screen bg-gray-50 text-gray-900 p-4">
         <Link href={`/cliente/allenamento/${params.date}`} className="text-gray-500 text-sm">
           ← Torna alla scheda
         </Link>
