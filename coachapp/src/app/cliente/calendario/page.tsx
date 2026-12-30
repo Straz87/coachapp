@@ -1,5 +1,5 @@
 import { requireClientRole } from "@/lib/auth";
-import ClientWeekView from "@/components/ClientWeekView";
+import ClientCalendar from "@/components/athlete/ClientCalendar";
 
 export default async function ClienteCalendario() {
   const { supabase, profile } = await requireClientRole();
@@ -15,9 +15,9 @@ export default async function ClienteCalendario() {
   }
 
   return (
-    <div className="max-w-2xl">
-      <h1 className="text-2xl font-bold mb-4">Calendario</h1>
-      <ClientWeekView clientId={client.id} />
+    <div className="mx-auto max-w-5xl">
+      <h1 className="mb-4 text-[2rem] font-black leading-tight">Calendario</h1>
+      <ClientCalendar clientId={client.id} />
     </div>
   );
 }
