@@ -1,20 +1,21 @@
 import { requireClientRole } from "@/lib/auth";
-import SideNav from "@/components/SideNav";
+import { cookies } from "next/headers";
+import AthleteShell from "@/components/athlete/AthleteShell";
 import ReactivatePaymentButton from "@/components/ReactivatePaymentButton";
 
 const NAV_ITEMS = [
-  { href: "/cliente", label: "I miei allenamenti", icon: "🏋️", short: "Oggi" },
-  { href: "/cliente/calendario", label: "Calendario", icon: "📅", short: "Calendario" },
-  { href: "/cliente/storico", label: "Storico", icon: "🗂️", short: "Storico" },
-  { href: "/cliente/progressi", label: "Progressi", icon: "📈", short: "Progressi" },
-  { href: "/cliente/massimali", label: "Massimali", icon: "🏆", short: "Massimali" },
-  { href: "/cliente/valutazioni", label: "Test e valutazioni", icon: "📋", short: "Test" },
-  { href: "/cliente/dieta", label: "Piano alimentare", icon: "🥗", short: "Dieta" },
-  { href: "/cliente/chat", label: "Messaggi", icon: "💬", short: "Messaggi" },
+  { href: "/cliente", label: "Oggi", icon: "", iconKey: "oggi", short: "Oggi" },
+  { href: "/cliente/calendario", label: "Calendario", icon: "", iconKey: "calendario", short: "Calendario" },
+  { href: "/cliente/progressi", label: "Progressi", icon: "", iconKey: "progressi", short: "Progressi" },
+  { href: "/cliente/chat", label: "Messaggi", icon: "", iconKey: "messaggi", short: "Messaggi" },
+  { href: "/cliente/storico", label: "Storico allenamenti", icon: "", iconKey: "storico", short: "Storico" },
+  { href: "/cliente/massimali", label: "Massimali", icon: "", iconKey: "massimali", short: "Massimali" },
+  { href: "/cliente/valutazioni", label: "Test e valutazioni", icon: "", iconKey: "valutazioni", short: "Test" },
+  { href: "/cliente/dieta", label: "Piano alimentare", icon: "", iconKey: "dieta", short: "Dieta" },
 ];
-// Barra in basso su smartphone: le quattro azioni quotidiane; il resto sta sotto «Altro».
-const BAR_ITEMS = [NAV_ITEMS[0], NAV_ITEMS[1], NAV_ITEMS[2], NAV_ITEMS[7]];
-const MORE_ITEMS = [NAV_ITEMS[3], NAV_ITEMS[4], NAV_ITEMS[5], NAV_ITEMS[6]];
+// Barra in basso su smartphone: Oggi, Calendario, Progressi, Messaggi; il resto sta sotto «Profilo».
+const BAR_ITEMS = NAV_ITEMS.slice(0, 4);
+const MORE_ITEMS = NAV_ITEMS.slice(4);
 
 // Stati che bloccano l'accesso all'app: il webhook Stripe li imposta in
 // automatico quando un pagamento fallisce (scaduto) o l'abbonamento viene
@@ -24,6 +25,16 @@ const BLOCKED_STATUSES = ["scaduto", "sospeso", "in_attesa_pagamento", "in_attes
 
 export default async function ClienteLayout({ children }: { children: React.ReactNode }) {
   const { supabase, profile } = await requireClientRole();
+  const initialTheme = cookies().get("hm-ath-theme")?.value === "dark" ? "dark" : "light";
+
+  // Messaggi non letti dal coach: dato reale, mostrato come badge su "Messaggi".
+  const { count: unreadCount } = await supabase
+    .from("messages")
+    .select("id", { count: "exact", head: true })
+    .eq("receiver_id", profile.id)
+    .is("read_at", null);
+  const navItems = NAV_ITEMS.map((i) => (i.href === "/cliente/chat" ? { ...i, badge: unreadCount || 0 } : i));
+  const barItems = navItems.slice(0, 4);
 
   const { data: client } = await supabase
     .from("clients")
@@ -86,24 +97,22 @@ export default async function ClienteLayout({ children }: { children: React.Reac
     }
 
     return (
-      <div className="flex min-h-screen flex-col bg-transparent md:flex-row">
-        <SideNav items={[]} fullName={profile.full_name} />
-        <main className="flex min-h-screen flex-1 items-center justify-center px-4 pb-24 pt-5 md:px-8 md:py-8">
+      <AthleteShell items={[]} barItems={[]} moreItems={[]} fullName={profile.full_name} initialTheme={initialTheme}>
+        <div className="flex min-h-[60vh] items-center justify-center">
           <div className="max-w-sm text-center">
-            <div className="text-4xl mb-4">🔒</div>
-            <h1 className="text-xl font-bold mb-2">{message}</h1>
-            <p className="text-gray-500 text-sm">{text}</p>
+            <div className="mb-4 text-4xl">🔒</div>
+            <h1 className="mb-2 text-xl font-bold">{message}</h1>
+            <p className="text-sm" style={{ color: "var(--a-muted)" }}>{text}</p>
             {showPay && <ReactivatePaymentButton />}
           </div>
-        </main>
-      </div>
+        </div>
+      </AthleteShell>
     );
   }
 
   return (
-    <div className="flex min-h-screen flex-col bg-transparent md:flex-row">
-      <SideNav items={NAV_ITEMS} barItems={BAR_ITEMS} moreItems={MORE_ITEMS} fullName={profile.full_name} />
-      <main className="min-w-0 flex-1 px-4 pb-24 pt-5 md:px-7 md:py-8 xl:px-10">{children}</main>
-    </div>
+    <AthleteShell items={navItems} barItems={barItems} moreItems={MORE_ITEMS} fullName={profile.full_name} initialTheme={initialTheme}>
+      {children}
+    </AthleteShell>
   );
 }

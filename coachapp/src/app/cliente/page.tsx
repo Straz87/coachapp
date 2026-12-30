@@ -5,6 +5,7 @@ import ClientProgramCard from "@/components/ClientProgramCard";
 import AthletePanel from "@/components/AthletePanel";
 import { loadAthleteHub } from "@/lib/athleteData";
 import { todayRome } from "@/lib/businessData";
+import { NavIcon } from "@/components/NavIcons";
 
 export default async function ClienteHome() {
   const { supabase, profile } = await requireClientRole();
@@ -30,22 +31,30 @@ export default async function ClienteHome() {
     .gt("expires_at", new Date().toISOString())
     .order("created_at", { ascending: false });
 
+  // Ultimo messaggio ricevuto dal coach (dato reale) per la card "Dal tuo coach".
+  const { data: lastMsgs } = await supabase
+    .from("messages")
+    .select("id, content, created_at, read_at")
+    .eq("receiver_id", profile.id)
+    .order("created_at", { ascending: false })
+    .limit(1);
+  const lastMsg = (lastMsgs || [])[0] as { id: string; content: string | null; created_at: string; read_at: string | null } | undefined;
+
   const today = todayRome();
   const athlete = await loadAthleteHub(supabase, profile, today);
 
   return (
-    <div className="mx-auto max-w-5xl space-y-4 pb-8">
-      <header className="mb-5">
-        <p className="mb-1 text-xs font-bold uppercase tracking-[.15em] text-lime-700">Il tuo spazio</p>
-        <h1 className="text-3xl font-black tracking-tight">Ciao {profile.full_name.split(" ")[0]}</h1>
-        <p className="mt-1 text-sm text-gray-500">Ecco cosa c&apos;è in programma oggi.</p>
+    <div className="mx-auto max-w-2xl space-y-4 pb-8 md:max-w-3xl">
+      <header className="mb-2 a-rise">
+        <p className="a-eyebrow">Il tuo spazio</p>
+        <h1 className="mt-1 text-[2rem] font-black leading-tight">Ciao {profile.full_name.split(" ")[0]}</h1>
       </header>
 
       {(pendingPriceChanges || []).map((change: any) => (
         <Link
           key={change.id}
           href={`/cliente/prezzo/${change.id}`}
-          className="block mb-6 rounded-2xl border border-amber-200 bg-amber-50 p-4 hover:bg-amber-100 transition"
+          className="block rounded-2xl border border-amber-200 bg-amber-50 p-4 transition"
         >
           <p className="text-sm text-amber-900">
             ⚠️ Il prezzo di <strong>{change.workout_groups?.name || "un tuo gruppo"}</strong> sta cambiando a{" "}
@@ -55,6 +64,20 @@ export default async function ClienteHome() {
       ))}
 
       <OggiCard clientId={client.id} programs={<ClientProgramCard clientId={client.id} />} />
+
+      {lastMsg && lastMsg.content && (
+        <Link href="/cliente/chat" className="card flex items-start gap-3 !p-4" data-testid="coach-message">
+          <span className="relative flex h-10 w-10 shrink-0 items-center justify-center rounded-full" style={{ background: "var(--a-s2)" }}>
+            <NavIcon name="messaggi" className="h-5 w-5" />
+            {!lastMsg.read_at && <i className="absolute -right-0.5 -top-0.5 h-3 w-3 rounded-full border-2 bg-red-500" style={{ borderColor: "var(--a-s1)" }} />}
+          </span>
+          <span className="min-w-0 flex-1">
+            <span className="a-eyebrow block">Dal tuo coach</span>
+            <span className="mt-0.5 line-clamp-2 block text-sm font-semibold">{lastMsg.content}</span>
+          </span>
+          <NavIcon name="freccia" className="mt-1 h-4 w-4 shrink-0" />
+        </Link>
+      )}
 
       {athlete && <AthletePanel data={athlete} today={today} />}
     </div>
