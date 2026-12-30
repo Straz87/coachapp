@@ -37,7 +37,7 @@ export default async function AllenamentoGiornoPage({
     .single();
 
   return (
-    <div className="-m-4 md:-m-8">
+    <div className="-mx-4 -mt-5 md:-mx-7 md:-my-8 xl:-mx-10">
       <AllenamentoGiorno
         clientId={client.id}
         profileId={profile.id}
