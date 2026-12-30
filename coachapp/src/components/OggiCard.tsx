@@ -5,6 +5,7 @@ import Link from "next/link";
 import { createClient } from "@/lib/supabase/client";
 import { getWeekDays, startOfWeek, toISODate } from "@/lib/dates";
 import { Block } from "@/lib/workoutTypes";
+import { NavIcon } from "@/components/NavIcons";
 
 type Row = {
   id: string;
@@ -63,88 +64,105 @@ export default function OggiCard({ clientId, programs }: { clientId: string; pro
   }, [clientId]);
 
   if (loading) {
-    return <div className="card mb-4 h-40 animate-pulse bg-gray-50" />;
+    return (
+      <div className="mb-4 space-y-3" aria-busy="true" aria-label="Caricamento allenamento">
+        <div className="a-skel h-56" />
+        <div className="a-skel h-24" />
+      </div>
+    );
   }
 
   const today = rows[todayIso];
   const next = days.find((d) => d.iso > todayIso && rows[d.iso]);
   const planned = days.filter((d) => rows[d.iso]).length;
   const done = days.filter((d) => rows[d.iso]?.completed).length;
-  const todayLabel = days.find((d) => d.iso === todayIso);
+  const todayDay = days.find((d) => d.iso === todayIso);
+  const dateLabel = todayDay ? `${todayDay.label} ${todayDay.dayNumber}/${todayDay.month}` : "";
+  const blockTypes = (today?.blocks || []).map((b) => b.type).filter(Boolean);
 
   return (
-    <div className="mb-4 space-y-3">
-      <div className="card">
-        <div className="flex items-center justify-between mb-3">
-          <p className="text-sm font-semibold">Questa settimana</p>
-          <p className="text-xs text-gray-500">
-            {done}/{planned} completati
+    <div className="mb-4 space-y-4">
+      {/* Allenamento di oggi: il blocco piu' importante della home */}
+      {today && !today.completed ? (
+        <section className="a-hero a-rise" aria-label="Allenamento di oggi">
+          <div className="relative z-10">
+            <div className="flex items-center justify-between gap-2">
+              <p className="text-[11px] font-extrabold uppercase tracking-[.16em] opacity-70">Oggi · {dateLabel}</p>
+              <span className="a-chip" style={{ background: "rgba(11,13,16,.12)" }}>{today.isGroup ? "Gruppo" : "Da fare"}</span>
+            </div>
+            <h2 className="mt-3 text-[1.7rem] font-black leading-[1.08] tracking-tight" style={{ color: "#0B0D10" }}>{today.title}</h2>
+            {blockTypes.length > 0 && (
+              <p className="mt-2 text-sm font-semibold opacity-75">
+                {blockTypes.length} {blockTypes.length === 1 ? "blocco" : "blocchi"} · {blockTypes.slice(0, 3).join(" · ")}{blockTypes.length > 3 ? "…" : ""}
+              </p>
+            )}
+            <Link href={`/cliente/allenamento/${todayIso}`} className="a-hero-btn mt-5" data-testid="start-workout">
+              <NavIcon name="play" className="h-5 w-5" /> Inizia l&apos;allenamento
+            </Link>
+          </div>
+        </section>
+      ) : today ? (
+        <section className="card a-rise" aria-label="Allenamento di oggi">
+          <div className="flex items-center gap-3">
+            <span className="flex h-12 w-12 shrink-0 items-center justify-center rounded-full" style={{ background: "var(--a-lime)", color: "#0B0D10" }}>
+              <NavIcon name="check" className="h-6 w-6" />
+            </span>
+            <div className="min-w-0">
+              <p className="a-eyebrow">Oggi · {dateLabel}</p>
+              <p className="truncate text-lg font-extrabold">{today.title}</p>
+              <p className="text-sm" style={{ color: "var(--a-muted)" }}>Completato. Ottimo lavoro.</p>
+            </div>
+          </div>
+          <Link href={`/cliente/allenamento/${todayIso}`} className="btn-secondary mt-4 w-full">Rivedi l&apos;allenamento</Link>
+        </section>
+      ) : (
+        <section className="card a-rise" aria-label="Oggi riposo">
+          <p className="a-eyebrow">Oggi · {dateLabel}</p>
+          <p className="mt-1 text-xl font-extrabold">Giorno di recupero</p>
+          <p className="mt-1 text-sm" style={{ color: "var(--a-muted)" }}>
+            {next ? `Prossimo allenamento: ${next.label} ${next.dayNumber}/${next.month} · ${rows[next.iso].title}` : "Nessun allenamento previsto oggi."}
           </p>
+          {next && <Link href={`/cliente/allenamento/${next.iso}`} className="btn-secondary mt-4 w-full">Anteprima del prossimo</Link>}
+        </section>
+      )}
+
+      {/* Settimana */}
+      <section className="card a-rise-2 !p-4" aria-label="Questa settimana">
+        <div className="mb-3 flex items-center justify-between">
+          <h2 className="text-sm font-extrabold">Questa settimana</h2>
+          <span className="text-xs font-semibold" style={{ color: "var(--a-muted)" }}>{done}/{planned} completati</span>
         </div>
-        <div className="flex justify-between">
+        <div className="grid grid-cols-7 gap-1.5">
           {days.map((d) => {
             const r = rows[d.iso];
             const isToday = d.iso === todayIso;
+            const style = r?.completed
+              ? { background: "var(--a-lime)", color: "#0B0D10", borderColor: "transparent" }
+              : r
+              ? { background: "transparent", color: "var(--a-ink)", borderColor: "var(--a-ink)" }
+              : { background: "var(--a-s2)", color: "var(--a-faint)", borderColor: "transparent" };
             return (
-              <Link
-                key={d.iso}
-                href={`/cliente/allenamento/${d.iso}`}
-                className="flex flex-col items-center gap-1"
-              >
-                <span className="text-[11px] text-gray-400">{d.label.slice(0, 1).toUpperCase()}</span>
-                <span
-                  className={`w-9 h-9 rounded-full flex items-center justify-center text-xs font-semibold ${
-                    r?.completed
-                      ? "bg-brand text-gray-900"
-                      : r
-                      ? "border-2 border-gray-300 text-gray-600"
-                      : "bg-gray-100 text-gray-300"
-                  } ${isToday ? "ring-2 ring-offset-2 ring-gray-900" : ""}`}
-                >
-                  {r?.completed ? "✓" : d.dayNumber}
-                </span>
+              <Link key={d.iso} href={`/cliente/allenamento/${d.iso}`} className="a-day flex min-h-[3.6rem] flex-col items-center justify-center gap-1 rounded-2xl border-2 text-center" style={{ ...style, outline: isToday ? "2px solid var(--a-accent)" : "none", outlineOffset: 2 }} aria-label={`${d.label} ${d.dayNumber}${r ? `: ${r.title}${r.completed ? " (completato)" : ""}` : ": riposo"}`}>
+                <span className="text-[10px] font-bold uppercase opacity-70">{d.label.slice(0, 1)}</span>
+                <span className="text-sm font-extrabold leading-none">{r?.completed ? <NavIcon name="check" className="mx-auto h-4 w-4" /> : d.dayNumber}</span>
               </Link>
             );
           })}
         </div>
-      </div>
+        <div className="mt-3 flex flex-wrap gap-x-4 gap-y-1 text-[11px]" style={{ color: "var(--a-muted)" }}>
+          <span className="flex items-center gap-1.5"><i className="h-2.5 w-2.5 rounded-full" style={{ background: "var(--a-lime)" }} />Fatto</span>
+          <span className="flex items-center gap-1.5"><i className="h-2.5 w-2.5 rounded-full border-2" style={{ borderColor: "var(--a-ink)" }} />Previsto</span>
+          <span className="flex items-center gap-1.5"><i className="h-2.5 w-2.5 rounded-full" style={{ background: "var(--a-s3)" }} />Riposo</span>
+        </div>
+      </section>
 
-      <Link href="/cliente/dieta" className="card flex items-center justify-between">
-        <span className="flex items-center gap-3 text-sm font-medium">
-          <span className="w-9 h-9 rounded-full bg-gray-100 flex items-center justify-center text-lg">🥗</span>
-          Piano alimentare di oggi
-        </span>
-        <span className="text-gray-400">→</span>
+      <Link href="/cliente/dieta" className="card a-rise-3 flex min-h-[3.5rem] items-center gap-3 !p-3.5">
+        <span className="flex h-10 w-10 items-center justify-center rounded-full" style={{ background: "var(--a-s2)" }}><NavIcon name="dieta" className="h-5 w-5" /></span>
+        <span className="flex-1 text-sm font-bold">Piano alimentare di oggi</span>
+        <NavIcon name="freccia" className="h-4 w-4" />
       </Link>
 
-      <p className="text-xs font-semibold uppercase tracking-wide text-gray-400 pt-3 px-0.5">
-        Allenamenti di oggi{todayLabel ? ` · ${todayLabel.label} ${todayLabel.dayNumber}/${todayLabel.month}` : ""}
-      </p>
-
       {programs}
-
-      {today ? (
-        <Link href={`/cliente/allenamento/${todayIso}`} className="card flex items-center gap-3">
-          <span className="w-9 h-9 rounded-full bg-gray-100 flex items-center justify-center text-lg">
-            {today.completed ? "✅" : "📋"}
-          </span>
-          <span className="min-w-0">
-            <span className="block font-bold truncate">{today.title}</span>
-            <span className="block text-xs text-gray-500 truncate">
-              {today.completed
-                ? "Completato · tocca per rivedere"
-                : (today.blocks || []).slice(0, 3).map((b) => b.type).join(" · ") || "Scheda individuale"}
-            </span>
-          </span>
-          <span className="ml-auto text-gray-400">›</span>
-        </Link>
-      ) : (
-        <div className="card text-sm text-gray-500">
-          {next
-            ? `Nessuna scheda individuale oggi. Prossima: ${next.label} ${next.dayNumber}/${next.month} · ${rows[next.iso].title}`
-            : "Nessuna scheda individuale oggi."}
-        </div>
-      )}
     </div>
   );
 }

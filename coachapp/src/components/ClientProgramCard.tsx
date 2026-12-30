@@ -4,6 +4,7 @@ import { useEffect, useState } from "react";
 import { createClient } from "@/lib/supabase/client";
 import { htmlToLines } from "@/lib/workoutTypes";
 import { latestByExercise } from "@/lib/benchmarks";
+import { NavIcon } from "@/components/NavIcons";
 
 type ProgramInfo = {
   membershipId: string;
@@ -113,8 +114,9 @@ export default function ClientProgramCard({ clientId }: { clientId: string }) {
       {programs.map((p) => (
         <details key={p.membershipId} className="card !p-0 mb-3 group/prog">
           <summary className="list-none flex items-center gap-3 px-4 py-4 cursor-pointer [&::-webkit-details-marker]:hidden">
-            <span className="w-9 h-9 rounded-full bg-gray-100 flex items-center justify-center text-lg">🏋️</span>
+            <span className="flex h-10 w-10 items-center justify-center rounded-full" style={{ background: "var(--a-lime)", color: "#0B0D10" }}><NavIcon name="programmazione" className="h-5 w-5" /></span>
             <span className="min-w-0">
+              <span className="a-eyebrow block">Programma in corso</span>
               <span className="block font-bold truncate">{p.programName}</span>
               <span className="block text-xs text-gray-500">
                 Giorno {p.currentDay} di {p.lengthDays}
