@@ -204,3 +204,4 @@ input, textarea, select, [contenteditable="true"] { font-size: 16px !important; 
 .ath main h1.text-2xl { font-size: 1.9rem; font-weight: 900; line-height: 1.1; }
 .ath .card.h-\[70vh\] { height: calc(100dvh - 17rem); min-height: 22rem; }
 @media (min-width: 768px) { .ath .card.h-\[70vh\] { height: 70vh; } }
+.ath[data-theme="dark"] img[src="/logo-mark.svg"] { filter: invert(1) brightness(1.15); }
